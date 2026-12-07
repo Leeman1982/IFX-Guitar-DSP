@@ -1,0 +1,50 @@
+ZOMBI SS MULTI-EFFECT   |   Windows x64 VST3   |   1.0.0
+
+INSTALL
+1. Right-click the ZIP and choose Extract All. Close your DAW.
+2. Open the extracted folder and double-click Install.cmd. Approve the Windows
+   administrator prompt to install for all users. The installer copies one
+   plug-in and verifies the copy. All files are included. No downloads required.
+3. Open your 64-bit DAW, rescan VST3 effects and insert "ZOMBI SS Multi-Effect"
+   on an audio track. Set the project and interface to 48,000 Hz for the direct
+   pedal path. Select your guitar interface input and enable track monitoring.
+
+To install by hand, copy the entire ZombiSS_MultiEffect.vst3 folder into
+C:\Program Files\Common Files\VST3\
+Keep the Contents folder inside the bundle. To uninstall, close the DAW and
+delete that one ZombiSS_MultiEffect.vst3 folder from the VST3 directory.
+
+FIRST PLAY
+The factory sound has Overdrive and 10-Band EQ on, with master at 80%.
+Use the square next to a stage to switch it on or off. Click its name to see
+its controls. Bypass at the top passes the original track through. DAW sessions
+save every switch and control. Stage settings are also available for automation.
+
+The pedal takes the left sample from a stereo input and sends its processed
+signal to both outputs. On a mono guitar track, use the normal mono input.
+If you put it on a stereo track carrying the guitar only on the right, route
+the guitar to the left first. Host bypass preserves both original channels.
+
+SIGNAL PATH
+TS Boost -> Noise Gate -> Overdrive -> 10-Band EQ -> Chorus -> Delay -> Master
+The factory EQ in dB from 31 Hz through 16 kHz is +6, +5, +3, -2, -4, -6,
+-5, -3, +4, +3. The pedal's output clamp and volume smoothing are included.
+
+FIDELITY
+Firmware repository: https://github.com/Leeman1982/IFX-Guitar-DSP
+Branch: claude/guitar-multieffects-unit-BdAC0
+Revision: 1e05f4977d2fe9f0ce027c055dbe5630383a7371
+Directory: firmware/ZombiSS_MultiEffect (RP2350)
+The original C effects and chain are compiled directly. A compatibility header
+removes the Pico-only SRAM placement attribute. The plug-in converts floating
+host input to signed 24-bit PCM, runs the mono chain at 48 kHz, and reproduces
+the firmware's DAC word truncation. The analogue input/output stages, codec
+noise, DMA buffering and board power-up diagnostic tone are outside this port.
+
+48 kHz adds zero adapter latency. At other supported host rates (8-384 kHz),
+band-limited sample-rate conversion surrounds that same 48 kHz engine.
+The plug-in reports its conversion latency to the DAW. Sample-for-sample
+comparison is meaningful at 48 kHz with matching digital inputs and controls.
+A 64-bit audio engine still uses the pedal's 32-bit float calculations.
+
+Source and build instructions are included in Source.zip.
