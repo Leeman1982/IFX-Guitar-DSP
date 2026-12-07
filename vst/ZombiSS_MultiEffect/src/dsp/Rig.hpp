@@ -249,6 +249,7 @@ public:
         fs = float(hostRate);
         os.prepare(hostRate);
         fsO = fs * float(os.factor);
+        std::fill(std::begin(dryLine), std::end(dryLine), 0.0f); dryPos = 0;
         gate.prepare(fs); ts.prepare(fsO); amp.prepare(fsO); eq.prepare(fs); chorus.prepare(fs); delay.prepare(fs);
         for (Fade* f : {&fGate, &fTs, &fAmp, &fEq, &fCh, &fDl}) f->prepare(fs);
         fTsO.prepare(fsO); fAmpO.prepare(fsO);
@@ -314,20 +315,25 @@ public:
             { const float w = fCh.s.next(); if (w > 1e-4f) y += w * (chorus.tick(y) - y); }
             { const float w = fDl.s.next(); if (w > 1e-4f) y += w * (delay.tick(y) - y); else delay.tick(0.0f); }
             y *= outLvl.next();
+            // bypass path is delayed by the reported latency so it stays sample-aligned
+            dryLine[dryPos] = std::isfinite(dry) ? dry : 0.0f;
+            const float dd = dryLine[(dryPos - latencySamples()) & 7]; dryPos = (dryPos + 1) & 7;
             const float b = byp.s.next();
-            out[i] = y + b * ((std::isfinite(dry) ? dry : 0.0f) - y);
+            out[i] = y + b * (dd - y);
         }
         // keep the meters cheap: track input peak for the UI clip LED
         for (int i = 0; i < n; ++i) { const float a = std::fabs(in[i]); if (a > inPeak) inPeak = a; }
     }
     float inPeak = 0;     // read & cleared by processor
-    int latencySamples() const { return os.factor == 1 ? 0 : 4; }  // measured ~4.4 (44.1/48k)
+    // measured low-frequency group delay of the IIR oversampler: 4.85 (8x), 4.43 (4x), 3.38 (2x) samples
+    int latencySamples() const { return os.factor >= 8 ? 5 : os.factor == 4 ? 4 : os.factor == 2 ? 3 : 0; }
 
 private:
     float fs = 48000, fsO = 192000;
     Oversampler os;
     Gate gate; Screamer ts; Amp amp; GraphicEq eq; Chorus chorus; Delay delay;
     Fade fGate, fTs, fAmp, fEq, fCh, fDl, fTsO, fAmpO, byp;
+    float dryLine[8] = {}; int dryPos = 0;
     Smooth inTrim, outLvl;
 };
 

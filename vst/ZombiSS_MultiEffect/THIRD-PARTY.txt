@@ -1,0 +1,13 @@
+Third-party material in ZOMBI SS Multi-Effect 2.x
+
+Steinberg VST3 pluginterfaces (vendor/pluginterfaces) - MIT licence,
+see vendor/pluginterfaces/LICENSE.txt.
+
+Glyph bitmaps in src/ui/FontData.inc are rasterised from:
+  Inter (Black, Bold, Black Italic)
+    Copyright (c) 2016 The Inter Project Authors (https://github.com/rsms/inter)
+  JetBrains Mono (ExtraBold)
+    Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono)
+Both fonts are licensed under the SIL Open Font License, Version 1.1:
+https://openfontlicense.org/open-font-license-official-text/
+The font software itself is not redistributed; only bitmap glyphs derived from it.

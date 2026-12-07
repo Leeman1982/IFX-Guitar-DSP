@@ -1,36 +1,54 @@
-# ZOMBI SS Multi-Effect
+# ZOMBI SS Multi-Effect 2.x — build & test
 
-The Windows x64 VST3 exposes the RP2350 firmware's 35 effect controls, six switches, master volume and a DAW bypass. Each plug-in instance owns its own DSP state. Automation uses discrete encoder positions and applies changes at the sample offsets supplied by the host. DAW sessions store the control positions. Filter state and previously played echoes live in memory while processing.
+Plain C++17, no VST3 SDK beyond Steinberg's MIT-licensed `pluginterfaces` headers (vendored in `vendor/`). No external libraries.
 
-## Rebuild on Windows
+## Build
 
-The supplied plug-in is ready to use. For development, use a 64-bit MSYS2 UCRT64 shell with GNU Make and the MinGW-w64 C and C++ compilers. After extracting this source archive, open that shell in the directory containing the Makefile.
-
-```sh
-pacman -S --needed make mingw-w64-ucrt-x86_64-gcc
-make -j4 CC=gcc CXX=g++
-make verify-host CC=gcc CXX=g++
-```
-
-The bundle is under `build/<compiler-target>/ZombiSS_MultiEffect.vst3`. Its module and the optional test executable can be exercised together.
+Windows VST3 (with the custom editor), cross-compiled from Linux or built in an MSYS2 MinGW64 shell:
 
 ```sh
-target=$(gcc -dumpmachine)
-cd "build/$target"
-./verify.exe ZombiSS_MultiEffect.vst3/Contents/x86_64-win/ZombiSS_MultiEffect.vst3
+make -j8 CXX=x86_64-w64-mingw32-g++-posix        # cross from Linux
+make -j8 CXX=g++                                 # inside MSYS2 MinGW64
 ```
 
-The distributed build uses the x64 MinGW-w64 GCC 14 POSIX toolchain and its standard MSVCRT target. UCRT64 selects a different C library. Small differences in transcendental functions across C libraries or processor targets are possible. Compile with ordinary IEEE float semantics. The Makefile disables fast math and floating-point contraction.
+Native Linux build (DSP only, DAW's generic editor — `createView` returns null):
 
-## Firmware and interface provenance
+```sh
+make -j8
+```
 
-- `dsp/` contains the byte-for-byte C sources and headers from `firmware/ZombiSS_MultiEffect` at commit `1e05f4977d2fe9f0ce027c055dbe5630383a7371` of Leeman1982/IFX-Guitar-DSP. The firmware licence credits pms67. SOURCE-SHA256.txt covers each C source and header.
-- `compat/pico/platform.h` removes only the Pico SRAM section attribute.
-- `vendor/pluginterfaces/` contains the official Steinberg VST3 interfaces at commit `4f547e8e102b47de4a8b8aaf343c73b700786372`. Their MIT licence accompanies the headers.
-- `src/Engine.hpp` contains the digital I/O conversion, the host-rate adapter and parameter mapping. The direct 48 kHz path calls the firmware's EffectChain_Process once per input sample.
-- `src/Processor.cpp` handles the VST3 buses, automation, bypass, latency and state. `Controller.hpp`, `Editor.cpp` and `Factory.cpp` provide the control surface and VST3 module interface.
-- `tests/verify.cpp` loads the module as a host and compares its output with a separately linked firmware reference. It also exercises session recall, latency, routing and control changes. The Windows test opens and operates the editor.
+Output: `build/<target>/ZombiSS_MultiEffect.vst3/`.
 
-A Linux x86-64 development build can be produced with GNU Make, GCC and G++. It uses the DAW's generic parameter editor. Run `make -j4 all verify-host`, then pass the compiled .so to the verify executable under build/x86_64-linux-gnu.
+## Test
 
-[Original firmware](https://github.com/Leeman1982/IFX-Guitar-DSP/tree/1e05f4977d2fe9f0ce027c055dbe5630383a7371/firmware/ZombiSS_MultiEffect)
+```sh
+make host && build/x86_64-linux-gnu/vsthost build/x86_64-linux-gnu/ZombiSS_MultiEffect.vst3/Contents/x86_64-linux/ZombiSS_MultiEffect.so
+make tools && python3 tools/dsp_tests.py build/x86_64-linux-gnu/render /tmp/zt
+```
+
+- `tests/vsthost.cpp` — minimal VST3 host: loads the module via `GetPluginFactory`, checks classes, bus negotiation, 32/64-bit processing at block sizes 1…4096 (must be bit-identical), sample-accurate automation, latency-aligned bypass, the input-peak output parameter, gate silence, parameter metadata/string round trips, processor→controller state and garbage-state rejection. On Windows it also opens the editor in a real window and rescales it.
+- `tools/dsp_tests.py` — aliasing (Blackman-Harris, inharmonic energy), latency by impulse onset at 44.1–192 kHz, gate floor, bypass, CPU, stability.
+- `tools/render.cpp` — offline WAV renderer: `render in.wav out.wav "Amp Gain=8" "Delay On=1" ...` (parameter titles from `src/Params.hpp`, plain values).
+- `tools/make_di.py`, `tools/make_test_cab.py`, `tools/analyze.py` — synthetic DI riff, approximate 4x12 V30 minimum-phase IR, tonal-balance report. These are for regression only: tune by ear with a real DI and a real IR.
+- `tools/ui_snapshot.cpp` — renders the editor offscreen to PPM (`ui_snapshot out.ppm [scale] [mouseX mouseY [ctlIndex dragDy]]`).
+- `tools/make_font.py` — regenerates `src/ui/FontData.inc` from TTFs (Inter, JetBrains Mono; both SIL OFL).
+
+## Layout
+
+| Path | What |
+|---|---|
+| `src/dsp/Oversampler.hpp` | Polyphase IIR half-band up/down (HIIR design), 8x ≤52 kHz, 4x ≤104 kHz, 2x ≤208 kHz, none above |
+| `src/dsp/Filters.hpp` | TPT one-pole, Simper SVF, Marshall TMB tone stack (bilinear, double), smoothers |
+| `src/dsp/Rig.hpp` | Gate, Screamer, Amp, GraphicEq, Chorus, Delay and the chain; ≤32-sample sub-blocks |
+| `src/Processor.cpp` | VST3 component/processor: buses, sample-accurate parameter queues, state, latency, tail, meter |
+| `src/Controller.hpp` | Edit controller, parameter metadata |
+| `src/Editor.cpp` | Win32 view (SetDIBitsToDevice, HiDPI via IPlugViewContentScaleSupport) |
+| `src/ui/` | Software rasteriser: SDF shapes, procedural floor/props, SAT-filtered font atlas, the pedal scene |
+
+Only nonlinear stages (screamer, amp) run oversampled; gate detection, EQ, chorus and delay run at host rate. The gate detects on the DI and applies gain after the amp, so it cuts amp hiss without chopping the attack.
+
+## Relationship to the RP2350 firmware
+
+1.0 compiled `firmware/ZombiSS_MultiEffect` directly. 2.0 does not: every effect is new, so the plug-in is no longer a sample-accurate model of the pedal. Porting the 2.0 DSP back to the RP2350 is possible in principle, but the 8x oversampled amp is the expensive part and would need cutting down for a Cortex-M33 at 150 MHz.
+
+State format: magic `ZSS2`, version 1, count, then normalized floats. Unknown extra values are ignored and missing ones take defaults.

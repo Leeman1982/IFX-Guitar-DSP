@@ -1,0 +1,4 @@
+*.cmd text eol=crlf
+*.txt text eol=crlf
+*.zip binary
+*.png binary

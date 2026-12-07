@@ -17,7 +17,9 @@ enum ParamId : int {
     ChOn, ChRate, ChDepth, ChMix,
     DlOn, DlTime, DlFeedback, DlMix,
     InputTrim, OutputLevel, Bypass,
-    ParamCount
+    InputPeak,            // read-only meter sent from processor to editor (not saved)
+    ParamCount,
+    StateCount = InputPeak
 };
 
 enum class Map { Switch, Linear, Log, Knob };  // Knob: 0..10 dial, plain == normalized*10
@@ -60,9 +62,9 @@ inline const std::array<ParamDef, ParamCount>& params() {
         {"Amp On",             "ON",        "",   Map::Switch, 0, 1, 1},
         {"Amp Gain",           "GAIN",      "",   Map::Knob,   0, 10, 7.0},
         {"Amp Bass",           "BASS",      "",   Map::Knob,   0, 10, 6.5},
-        {"Amp Middle",         "MIDDLE",    "",   Map::Knob,   0, 10, 5.0},
+        {"Amp Middle",         "MID",       "",   Map::Knob,   0, 10, 5.0},
         {"Amp Treble",         "TREBLE",    "",   Map::Knob,   0, 10, 5.0},
-        {"Amp Presence",       "PRESENCE",  "",   Map::Knob,   0, 10, 4.5},
+        {"Amp Presence",       "PRES",      "",   Map::Knob,   0, 10, 4.5},
         {"Amp Volume",         "VOLUME",    "",   Map::Knob,   0, 10, 5.0},
 
         {"EQ On",              "ON",        "",   Map::Switch, 0, 1, 1},
@@ -91,6 +93,7 @@ inline const std::array<ParamDef, ParamCount>& params() {
         {"Input Trim",         "INPUT",     "dB", Map::Linear, -12, 12, 0},
         {"Output Level",       "OUTPUT",    "dB", Map::Linear, -30, 12, 0},
         {"Bypass",             "BYPASS",    "",   Map::Switch, 0, 1, 0},
+        {"Input Peak",         "PEAK",      "",   Map::Linear, 0, 1, 0},
     }};
     return t;
 }

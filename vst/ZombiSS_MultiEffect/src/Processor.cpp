@@ -1,157 +1,172 @@
 #include "Common.hpp"
+#include "dsp/Rig.hpp"
 #include <mutex>
+#if defined(__SSE__) || defined(_M_X64) || defined(__x86_64__)
+#include <xmmintrin.h>
+#define ZOMBI_HAS_SSE 1
+#endif
 
 namespace zombi {
+
 class Processor final : public IComponent, public IAudioProcessor, public IProcessContextRequirements {
-    Engine engine;
-    SpeakerArrangement in=SpeakerArr::kStereo, out=SpeakerArr::kStereo;
-    bool inputActive=true, outputActive=true;
-    double rate=48000.;
-    std::vector<std::array<double,2>> dry;
-    unsigned dryIndex=0;
-    std::array<std::atomic<int>,count> published{};
-    std::mutex stateMutex;
-    Settings restored{};
-    std::atomic<bool> pending{false};
-    void change(int id,int pos) {
-        engine.set(id,pos); published[id].store(pos,std::memory_order_relaxed);
-    }
+    zdsp::Rig rig;
+    SpeakerArrangement in = SpeakerArr::kStereo, out = SpeakerArr::kStereo;
+    bool inputActive = true, outputActive = true;
+    double rate = 48000.;
+    std::array<std::atomic<float>, StateCount> published{};
+    std::mutex stateMutex; State restored{}; std::atomic<bool> pending{false};
+    float meterHold = 0; int meterCountdown = 0;
+    std::vector<float> mono, wet;
+
     void consumeRestore() {
-        if(!pending.load(std::memory_order_acquire)) return;
-        std::unique_lock<std::mutex> lock(stateMutex,std::try_to_lock);
-        if(!lock.owns_lock()) return;
-        for(int i=0;i<count;++i) change(i,restored[i]);
-        pending.store(false,std::memory_order_release);
-    }
-    template<class T> void render(ProcessData& d,int from,int to) {
-        auto get=[](AudioBusBuffers& bus,int c)->T* {
-            if(c>=bus.numChannels) return nullptr;
-            if constexpr(sizeof(T)==4) return bus.channelBuffers32 ? bus.channelBuffers32[c] : nullptr;
-            else return bus.channelBuffers64 ? bus.channelBuffers64[c] : nullptr;
-        };
-        T *left=nullptr,*right=nullptr,*a=nullptr,*b=nullptr;
-        bool mono=true;
-        if(inputActive && d.numInputs && d.inputs) {
-            auto& bus=d.inputs[0]; mono=bus.numChannels<=1;
-            if(!(bus.silenceFlags&1)) left=get(bus,0);
-            if(!(bus.silenceFlags&2)) right=get(bus,1);
-        }
-        if(outputActive && d.numOutputs && d.outputs) { a=get(d.outputs[0],0); b=get(d.outputs[0],1); }
-        for(int n=from;n<to;++n) {
-            const T l=left?left[n]:T(0), r=mono?l:(right?right[n]:T(0));
-            std::array<double,2> clean{double(l),double(r)};
-            if(!dry.empty()) { clean.swap(dry[dryIndex]); if(++dryIndex==dry.size()) dryIndex=0; }
-            float wet=engine.tick(static_cast<float>(l));
-            if(a) a[n]=engine.settings[bypass]?T(clean[0]):T(wet);
-            if(b) b[n]=engine.settings[bypass]?T(clean[1]):T(wet);
-        }
+        if (!pending.load(std::memory_order_acquire)) return;
+        std::unique_lock<std::mutex> lock(stateMutex, std::try_to_lock);
+        if (!lock.owns_lock()) return;
+        for (int i = 0; i < StateCount; ++i) { rig.values[i] = restored[i]; published[i].store(restored[i], std::memory_order_relaxed); }
+        rig.applyParams();
+        pending.store(false, std::memory_order_release);
     }
 public:
-    Processor() { for(int i=0;i<count;++i) published[i]=engine.settings[i]; }
+    Processor() {
+        rig.setDefaults();
+        for (int i = 0; i < StateCount; ++i) published[i] = rig.values[i];
+    }
     ZOMBI_REFS
-    tresult PLUGIN_API queryInterface(const TUID iid,void** obj) override {
-        if(same(iid,IAudioProcessor_iid)) return provide(obj,static_cast<IAudioProcessor*>(this));
-        if(same(iid,IProcessContextRequirements_iid)) return provide(obj,static_cast<IProcessContextRequirements*>(this));
-        if(same(iid,IComponent_iid)||same(iid,FUnknown_iid)||same(iid,IPluginBase_iid))
-            return provide(obj,static_cast<IComponent*>(this));
-        return provide(obj,nullptr);
+    tresult PLUGIN_API queryInterface(const TUID iid, void** obj) override {
+        if (same(iid, IAudioProcessor_iid)) return provide(obj, static_cast<IAudioProcessor*>(this));
+        if (same(iid, IProcessContextRequirements_iid)) return provide(obj, static_cast<IProcessContextRequirements*>(this));
+        if (same(iid, IComponent_iid) || same(iid, FUnknown_iid) || same(iid, IPluginBase_iid)) return provide(obj, static_cast<IComponent*>(this));
+        return provide(obj, nullptr);
     }
     tresult PLUGIN_API initialize(FUnknown*) override { return kResultOk; }
     tresult PLUGIN_API terminate() override { return kResultOk; }
-    tresult PLUGIN_API getControllerClassId(TUID dst) override { std::memcpy(dst,controllerID,16); return kResultOk; }
+    tresult PLUGIN_API getControllerClassId(TUID dst) override { std::memcpy(dst, controllerID, 16); return kResultOk; }
     tresult PLUGIN_API setIoMode(IoMode) override { return kResultOk; }
-    int32 PLUGIN_API getBusCount(MediaType type,BusDirection dir) override { return type==kAudio && (dir==kInput||dir==kOutput); }
-    tresult PLUGIN_API getBusInfo(MediaType type,BusDirection dir,int32 index,BusInfo& info) override {
-        if(!getBusCount(type,dir)||index!=0) return kInvalidArgument;
-        info={}; info.mediaType=kAudio; info.direction=dir; info.busType=kMain; info.flags=BusInfo::kDefaultActive;
-        info.channelCount=(dir==kInput?in:out)==SpeakerArr::kMono?1:2;
-        label(info.name,dir==kInput?"Guitar input":"Pedal output"); return kResultOk;
+    int32 PLUGIN_API getBusCount(MediaType type, BusDirection dir) override { return type == kAudio && (dir == kInput || dir == kOutput); }
+    tresult PLUGIN_API getBusInfo(MediaType type, BusDirection dir, int32 index, BusInfo& info) override {
+        if (!getBusCount(type, dir) || index != 0) return kInvalidArgument;
+        info = {}; info.mediaType = kAudio; info.direction = dir; info.busType = kMain; info.flags = BusInfo::kDefaultActive;
+        info.channelCount = (dir == kInput ? in : out) == SpeakerArr::kMono ? 1 : 2;
+        label(info.name, dir == kInput ? "Guitar DI" : "Line out (to cab IR)"); return kResultOk;
     }
-    tresult PLUGIN_API getRoutingInfo(RoutingInfo&,RoutingInfo&) override { return kNotImplemented; }
-    tresult PLUGIN_API activateBus(MediaType type,BusDirection dir,int32 index,TBool on) override {
-        if(!getBusCount(type,dir)||index!=0) return kInvalidArgument;
-        (dir==kInput?inputActive:outputActive)=on!=0; return kResultOk;
+    tresult PLUGIN_API getRoutingInfo(RoutingInfo&, RoutingInfo&) override { return kNotImplemented; }
+    tresult PLUGIN_API activateBus(MediaType type, BusDirection dir, int32 index, TBool on) override {
+        if (!getBusCount(type, dir) || index != 0) return kInvalidArgument;
+        (dir == kInput ? inputActive : outputActive) = on != 0; return kResultOk;
     }
-    tresult PLUGIN_API setBusArrangements(SpeakerArrangement* i,int32 ni,SpeakerArrangement* o,int32 no) override {
-        auto valid=[](SpeakerArrangement a){ return a==SpeakerArr::kMono || a==SpeakerArr::kStereo; };
-        if(ni!=1||no!=1||!i||!o||!valid(*i)||!valid(*o)) return kResultFalse;
-        in=*i; out=*o; return kResultOk;
+    tresult PLUGIN_API setBusArrangements(SpeakerArrangement* i, int32 ni, SpeakerArrangement* o, int32 no) override {
+        auto valid = [](SpeakerArrangement a) { return a == SpeakerArr::kMono || a == SpeakerArr::kStereo; };
+        if (ni != 1 || no != 1 || !i || !o || !valid(*i) || !valid(*o)) return kResultFalse;
+        in = *i; out = *o; return kResultOk;
     }
-    tresult PLUGIN_API getBusArrangement(BusDirection dir,int32 index,SpeakerArrangement& arr) override {
-        if(index!=0 || !getBusCount(kAudio,dir)) return kInvalidArgument;
-        arr=dir==kInput?in:out; return kResultOk;
+    tresult PLUGIN_API getBusArrangement(BusDirection dir, int32 index, SpeakerArrangement& arr) override {
+        if (index != 0 || !getBusCount(kAudio, dir)) return kInvalidArgument;
+        arr = dir == kInput ? in : out; return kResultOk;
     }
     tresult PLUGIN_API setActive(TBool on) override {
-        if(on) { consumeRestore(); engine.reset(); dryIndex=0; std::fill(dry.begin(),dry.end(),std::array<double,2>{}); }
+        if (on) { consumeRestore(); rig.prepare(rate); }
         return kResultOk;
     }
     tresult PLUGIN_API setState(IBStream* s) override {
-        Settings tmp{}; if(!readState(s,tmp)) return kResultFalse;
-        std::lock_guard<std::mutex> lock(stateMutex); restored=tmp; pending.store(true,std::memory_order_release);
+        State tmp{}; if (!readState(s, tmp)) return kResultFalse;
+        std::lock_guard<std::mutex> lock(stateMutex); restored = tmp; pending.store(true, std::memory_order_release);
         return kResultOk;
     }
     tresult PLUGIN_API getState(IBStream* s) override {
-        Settings tmp{};
+        State tmp{};
         { std::lock_guard<std::mutex> lock(stateMutex);
-          if(pending.load()) tmp=restored; else for(int i=0;i<count;++i) tmp[i]=published[i].load(); }
-        return writeState(s,tmp);
+          if (pending.load()) tmp = restored; else for (int i = 0; i < StateCount; ++i) tmp[i] = published[i].load(); }
+        return writeState(s, tmp);
     }
-    tresult PLUGIN_API canProcessSampleSize(int32 size) override { return size==kSample32||size==kSample64?kResultOk:kResultFalse; }
-    uint32 PLUGIN_API getLatencySamples() override { return engine.latency; }
+    tresult PLUGIN_API canProcessSampleSize(int32 size) override { return size == kSample32 || size == kSample64 ? kResultOk : kResultFalse; }
+    uint32 PLUGIN_API getLatencySamples() override { return uint32(rig.latencySamples()); }
     uint32 PLUGIN_API getProcessContextRequirements() override { return 0; }
     tresult PLUGIN_API setupProcessing(ProcessSetup& s) override {
-        if(!std::isfinite(s.sampleRate)||s.sampleRate<8000||s.sampleRate>384000||canProcessSampleSize(s.symbolicSampleSize)!=kResultOk) return kResultFalse;
-        rate=s.sampleRate; engine.prepare(rate); dry.assign(engine.latency,{}); dryIndex=0; return kResultOk;
+        if (!std::isfinite(s.sampleRate) || s.sampleRate < 22050 || s.sampleRate > 384000 || canProcessSampleSize(s.symbolicSampleSize) != kResultOk) return kResultFalse;
+        rate = s.sampleRate;
+        mono.assign(zdsp::Rig::kMaxBlock, 0.f); wet.assign(zdsp::Rig::kMaxBlock, 0.f);
+        rig.prepare(rate);
+        return kResultOk;
     }
     tresult PLUGIN_API setProcessing(TBool) override { return kResultOk; }
     uint32 PLUGIN_API getTailSamples() override {
-        const auto& map=layout();
-        int sw=map.enable[FX_DELAY];
-        double seconds=.25; // includes filters and both chorus taps
-        if(published[sw].load()) {
-            int time=sw+1+DL_TIME, fb=sw+1+DL_FEEDBACK;
-            double feedback=map.controls[fb].plain(published[fb].load());
-            int repeats=feedback>0 ? 1+int(std::ceil(std::log(1.e-8)/std::log(feedback))) : 1;
-            seconds+=.001*map.controls[time].plain(published[time].load())*repeats;
+        double seconds = 0.3;
+        if (published[DlOn].load() > 0.5f) {
+            const double t = params()[DlTime].toPlain(published[DlTime].load()) * 0.001;
+            const double fb = 0.92 * published[DlFeedback].load();
+            const int repeats = fb > 0.001 ? 1 + int(std::ceil(std::log(1e-4) / std::log(fb))) : 1;
+            seconds += t * std::min(repeats, 200);
         }
-        return static_cast<uint32>(std::ceil(rate*seconds))+engine.latency;
+        return uint32(std::ceil(rate * seconds));
     }
-    tresult PLUGIN_API process(ProcessData& d) override {
-        consumeRestore();
-        if(d.numSamples<0 || canProcessSampleSize(d.symbolicSampleSize)!=kResultOk) return kInvalidArgument;
-        struct Cursor { IParamValueQueue* q=nullptr; int index=0,total=0,offset=0; double value=0;
-            void advance() {
-                while(index<total) if(q->getPoint(index++,offset,value)==kResultOk && std::isfinite(value)) return;
-                q=nullptr;
-            }
+
+    template <class T> void render(ProcessData& d, int from, int to) {
+        auto get = [](AudioBusBuffers& bus, int c) -> T* {
+            if (c >= bus.numChannels) return nullptr;
+            if constexpr (sizeof(T) == 4) return bus.channelBuffers32 ? bus.channelBuffers32[c] : nullptr;
+            else return bus.channelBuffers64 ? bus.channelBuffers64[c] : nullptr;
         };
-        std::array<Cursor,count> cursors{};
-        std::array<int,count> ids{}; int used=0;
-        if(auto* changes=d.inputParameterChanges) {
-            for(int j=0;j<changes->getParameterCount();++j) {
-                auto* q=changes->getParameterData(j); if(!q) continue;
-                auto id=q->getParameterId(); if(id>=count||cursors[id].q) continue;
-                auto& c=cursors[id]; c.q=q; c.total=q->getPointCount(); c.advance();
-                if(c.q) ids[used++]=id;
+        T *left = nullptr, *a = nullptr, *b = nullptr;
+        if (inputActive && d.numInputs && d.inputs && d.inputs[0].numChannels > 0) left = get(d.inputs[0], 0);
+        if (outputActive && d.numOutputs && d.outputs) { a = get(d.outputs[0], 0); b = get(d.outputs[0], 1); }
+        for (int n = from; n < to;) {
+            const int len = std::min(zdsp::Rig::kMaxBlock, to - n);
+            for (int i = 0; i < len; ++i) mono[i] = left ? float(left[n + i]) : 0.f;
+            rig.process(mono.data(), wet.data(), len);
+            // in-place hosts: input and output may alias, so write after reading the block
+            for (int i = 0; i < len; ++i) { if (a) a[n + i] = T(wet[i]); if (b) b[n + i] = T(wet[i]); }
+            n += len;
+        }
+    }
+
+    tresult PLUGIN_API process(ProcessData& d) override {
+#ifdef ZOMBI_HAS_SSE
+        const unsigned csr = _mm_getcsr(); _mm_setcsr(csr | 0x8040);  // flush denormals to zero
+#endif
+        consumeRestore();
+        if (d.numSamples < 0 || canProcessSampleSize(d.symbolicSampleSize) != kResultOk) return kInvalidArgument;
+        struct Cursor { IParamValueQueue* q = nullptr; int index = 0, total = 0, offset = 0; double value = 0;
+            void advance() { while (index < total) if (q->getPoint(index++, offset, value) == kResultOk && std::isfinite(value)) return; q = nullptr; } };
+        std::array<Cursor, StateCount> cursors{}; std::array<int, StateCount> ids{}; int used = 0;
+        if (auto* changes = d.inputParameterChanges) {
+            for (int j = 0; j < changes->getParameterCount(); ++j) {
+                auto* q = changes->getParameterData(j); if (!q) continue;
+                const auto id = q->getParameterId(); if (id >= uint32(StateCount) || cursors[id].q) continue;
+                auto& c = cursors[id]; c.q = q; c.total = q->getPointCount(); c.advance();
+                if (c.q) ids[used++] = int(id);
             }
         }
-        int start=0;
-        if(d.numOutputs && d.outputs) d.outputs[0].silenceFlags=0;
+        if (d.numOutputs && d.outputs) d.outputs[0].silenceFlags = 0;
+        rig.inPeak = 0;
+        int start = 0;
         do {
-            int end=d.numSamples;
-            for(int j=0;j<used;++j) {
-                int id=ids[j]; auto& c=cursors[id];
-                while(c.q && c.offset<=start) {
-                    change(id,layout().controls[id].position(c.value)); c.advance();
+            int end = d.numSamples; bool changed = false;
+            for (int j = 0; j < used; ++j) {
+                auto& c = cursors[ids[j]];
+                while (c.q && c.offset <= start) {
+                    const float v = float(std::clamp(c.value, 0.0, 1.0));
+                    rig.values[ids[j]] = v; published[ids[j]].store(v, std::memory_order_relaxed); changed = true; c.advance();
                 }
-                if(c.q) end=std::min(end,c.offset);
+                if (c.q) end = std::min(end, c.offset);
             }
-            if(d.symbolicSampleSize==kSample32) render<float>(d,start,end);
-            else render<double>(d,start,end);
-            start=end;
-        } while(start<d.numSamples);
+            if (changed) rig.applyParams();
+            if (d.numSamples > 0) {
+                if (d.symbolicSampleSize == kSample32) render<float>(d, start, end); else render<double>(d, start, end);
+            }
+            start = end;
+        } while (start < d.numSamples);
+        // input peak meter for the editor's clip LED (held ~0.4 s)
+        if (rig.inPeak >= meterHold) { meterHold = std::min(1.f, rig.inPeak); meterCountdown = int(0.4 * rate); }
+        else if ((meterCountdown -= std::max(0, d.numSamples)) <= 0) meterHold = std::min(1.f, rig.inPeak);
+        if (auto* outChanges = d.outputParameterChanges) {
+            int32 idx = 0;
+            if (auto* q = outChanges->addParameterData(InputPeak, idx)) { int32 p = 0; q->addPoint(0, meterHold, p); }
+        }
+#ifdef ZOMBI_HAS_SSE
+        _mm_setcsr(csr);
+#endif
         return kResultOk;
     }
 };
-IComponent* newProcessor(){ return new Processor; }
-}
+IComponent* newProcessor() { return new Processor; }
+} // namespace zombi

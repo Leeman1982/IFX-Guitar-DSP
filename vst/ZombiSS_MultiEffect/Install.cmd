@@ -28,7 +28,7 @@ copy /b /y "%source%" "%dest%\%plug%" >nul
 if errorlevel 1 goto failed
 fc /b "%source%" "%dest%\%plug%" >nul
 if errorlevel 1 goto failed
-echo Installed ZOMBI SS Multi-Effect. Open your DAW and rescan VST3 effects.
+echo Installed ZOMBI SS Multi-Effect 2.0. Open your DAW and rescan VST3 effects.
 pause
 exit /b 0
 :failed

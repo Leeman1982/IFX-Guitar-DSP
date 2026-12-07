@@ -19,11 +19,12 @@ public:
     tresult PLUGIN_API getClassInfo2(int32 i,PClassInfo2* info) override {
         if(!info || i<0 || i>1) return kInvalidArgument;
         *info=PClassInfo2(i?controllerID:processorID,PClassInfo::kManyInstances,i?kVstComponentControllerClass:kVstAudioEffectClass,
-            i?"ZOMBI SS Controller":"ZOMBI SS Multi-Effect",i?0:kDistributable,i?"":"Fx|Distortion|Modulation|Delay",
-            "ZOMBI SS","1.0.0",kVstVersionString); return kResultOk;
+            i?"ZOMBI SS Controller":"ZOMBI SS Multi-Effect",i?0:kDistributable,i?"":"Fx|Distortion|Amp Simulator|Delay",
+            "ZOMBI SS",kVersion,kVstVersionString); return kResultOk;
     }
     tresult PLUGIN_API createInstance(FIDString cid,FIDString iid,void** result) override {
-        if(!result) return kInvalidArgument; *result=nullptr;
+        if(!result) return kInvalidArgument;
+        *result=nullptr;
         FUnknown* obj=nullptr;
         if(same(cid,processorID)) obj=newProcessor();
         else if(same(cid,controllerID)) obj=newController();

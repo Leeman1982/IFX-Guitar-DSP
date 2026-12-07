@@ -1,0 +1,68 @@
+ZOMBI SS MULTI-EFFECT 2.0.0 -- VERIFICATION
+===========================================
+Windows module SHA-256 (x86_64-win/ZombiSS_MultiEffect.vst3):
+86757f4ac222e56eb80f7ec49c0f194a0ba5e26c6da8e34898fc822915980e8a
+Built with x86_64-w64-mingw32 GCC 13 (posix threads), -O3, no fast-math, static runtime.
+Imports only GDI32, KERNEL32, msvcrt, USER32. Exports GetPluginFactory, InitDll, ExitDll.
+
+WHAT WAS NOT TESTED
+- The Windows binary has NOT been run. Wine 9.0 in the build container aborts
+  during its own start-up (before loading any plug-in code), so the Win32
+  editor window, mouse handling and HiDPI scaling are untested at runtime.
+  The editor's drawing code is the same code as tools/ui_snapshot, which was
+  rendered and inspected on Linux. tests/vsthost.exe includes an editor
+  open/scale/close test: run it on Windows to cover this.
+- Not tested in any real DAW.
+- Sound was tuned on a synthetic DI and an approximate 4x12 IR, not on a
+  real guitar. Judge it with your own DI and IR.
+
+1) VST3 HOST TEST (tests/vsthost.cpp, native Linux build of the same sources)
+factory: ZOMBI SS, 2 classes
+  class 0: ZOMBI SS Multi-Effect    Audio Module Class
+  class 1: ZOMBI SS Controller      Component Controller Class
+  subcategories 'Fx|Distortion|Amp Simulator|Delay', version 2.0.0, sdk VST 3.8.1
+ 44100 Hz: latency 5 smp (0.113 ms), default-patch output -6.5 dBFS rms, tail 13230 smp
+ 48000 Hz: latency 5 smp (0.104 ms), default-patch output -6.5 dBFS rms, tail 14400 smp
+ 96000 Hz: latency 4 smp (0.042 ms), default-patch output -6.5 dBFS rms, tail 28800 smp
+192000 Hz: latency 3 smp (0.016 ms), default-patch output -6.5 dBFS rms, tail 57600 smp
+block    1: max deviation from 512-block run 0.00e+00
+block    7: max deviation from 512-block run 0.00e+00
+block   33: max deviation from 512-block run 0.00e+00
+block 4096: max deviation from 512-block run 0.00e+00
+64-bit    : max deviation 0.00e+00
+bypass    : max |out - in(delayed 5)| = 2.56e-06
+meter     : input peak 0.500
+automation: peak before 0.098, after output->min 0.0048
+silence   : last 100 ms peak 0.00e+00 (-600 dBFS)
+params    : 38 total, 37 automatable, 1 bypass
+state     : 160 bytes
+
+ALL HOST CHECKS PASSED
+
+2) DSP TESTS (tools/dsp_tests.py)
+[PASS] aliasing 44100 Hz gain 6.5: worst inharmonic energy -87.4 dB (v1 firmware: -32..-51, -0.4 dB at 6 kHz)
+[PASS] aliasing 44100 Hz gain 10: worst inharmonic energy -49.4 dB (v1 firmware: -32..-51, -0.4 dB at 6 kHz)
+[INFO] abuse case 6 kHz 0.3 V, gain 10 @ 44100: -38.6 dB
+[PASS] aliasing 48000 Hz gain 6.5: worst inharmonic energy -87.4 dB (v1 firmware: -32..-51, -0.4 dB at 6 kHz)
+[PASS] aliasing 48000 Hz gain 10: worst inharmonic energy -50.5 dB (v1 firmware: -32..-51, -0.4 dB at 6 kHz)
+[INFO] abuse case 6 kHz 0.3 V, gain 10 @ 48000: -40.3 dB
+[PASS] latency 44100 all off: onset 4 samples = 0.091 ms
+[PASS] latency 44100 screamer+amp clean: onset 5 samples = 0.113 ms
+[PASS] latency 48000 all off: onset 4 samples = 0.083 ms
+[PASS] latency 48000 screamer+amp clean: onset 5 samples = 0.104 ms
+[PASS] latency 96000 all off: onset 3 samples = 0.031 ms
+[PASS] latency 96000 screamer+amp clean: onset 6 samples = 0.062 ms
+[PASS] latency 192000 all off: onset 2 samples = 0.010 ms
+[PASS] latency 192000 screamer+amp clean: onset 7 samples = 0.036 ms
+[PASS] gate floor: gate on -240.0 dBFS, gate off -37.1 dBFS
+[PASS] bypass: max diff vs input delayed 5 smp: 5.96e-08
+[PASS] cpu 44100: 7.51% of one core (incl. file I/O)
+[PASS] cpu 48000: 7.87% of one core (incl. file I/O)
+[PASS] cpu 96000: 9.35% of one core (incl. file I/O)
+[PASS] stability: peak 2.86
+FAILURES: 0
+
+Reference, 1.0 (firmware port) measured with the same aliasing method:
+inharmonic energy -32 to -51 dB, and -0.4 dB (aliases as loud as the note)
+at a 6 kHz input. Latency 1.0: ~0.7 ms at 48 kHz, ~2.2 ms at 44.1 kHz (SRC).
+Note: CPU limit is 10% of one core at 44.1/48 kHz and 15% at 96 kHz.
