@@ -12,7 +12,9 @@
 namespace zui {
 using namespace zombi;
 
-enum class Kind { Knob, Slider, Stomp };
+enum class Kind { Knob, Slider, Stomp, Toggle, Button };
+enum ButtonId { BtnLoad = -10, BtnEject = -11 };  // Ctl::param of a Button (not a parameter)
+constexpr int kNamPedal = 6;
 enum KnobStyle { Davies, Chicken, Cream, Silver };
 
 struct PedalDef {
@@ -28,6 +30,7 @@ public:
     float meter = 0;  // input peak 0..1 (normalized dBFS meter value)
     std::function<void(int)> beginEdit, endEdit;
     std::function<void(int, float)> performEdit;
+    std::function<void(int)> onButton;   // BtnLoad / BtnEject, fired on release
 
     Scene() {
         for (int i = 0; i < ParamCount; ++i) values[i] = float(params()[i].defNorm());
@@ -48,12 +51,19 @@ public:
         dirty.clear();
         for (int c = 0; c < int(ctls.size()); ++c) markCtl(c);
         for (int p = 0; p < int(pedals.size()); ++p) dirty.push_back(ledRect(p));
+        dirty.push_back(lcdRect());
         update();
     }
     // host-side value updates (automation, preset load)
     void setValue(int id, float v) {
         if (id < 0 || id >= ParamCount || std::fabs(values[id] - v) < 1e-6f) return;
         values[id] = v; markParam(id);
+    }
+    // NAM slot display: line 1 = model name (or status), line 2 = detail
+    void setNamText(const std::string& l1, const std::string& l2, bool error) {
+        if (l1 == namLine1 && l2 == namLine2 && error == namError) return;
+        namLine1 = l1; namLine2 = l2; namError = error;
+        if (!out.empty()) dirty.push_back(lcdRect());
     }
     void setMeter(float m) {
         const bool was = meter > 0.97f, now = m > 0.97f;
@@ -76,8 +86,9 @@ public:
         const int c = hit({x, y});
         if (c < 0) return;
         const Ctl& k = ctls[c];
-        if (k.kind == Kind::Stomp) {
-            pressed = c; markCtl(c);
+        if (k.kind == Kind::Button) { pressed = c; markCtl(c); return; }
+        if (k.kind == Kind::Stomp || k.kind == Kind::Toggle) {
+            if (k.kind == Kind::Stomp) { pressed = c; markCtl(c); }
             set(k.param, values[k.param] > 0.5f ? 0.f : 1.f, true);
             return;
         }
@@ -100,17 +111,20 @@ public:
             return;
         }
         const int c = hit({x, y});
-        if (c != hover) { hover = c; if (c >= 0 && ctls[c].kind != Kind::Stomp) showBubble(c); else hideBubble(); }
+        if (c != hover) { hover = c; if (c >= 0 && continuous(ctls[c].kind)) showBubble(c); else hideBubble(); }
     }
     void mouseUp() {
         if (drag >= 0) { if (endEdit) endEdit(ctls[drag].param); drag = -1; }
-        if (pressed >= 0) { markCtl(pressed); pressed = -1; }
+        if (pressed >= 0) {
+            const int c = pressed; markCtl(c); pressed = -1;
+            if (ctls[c].kind == Kind::Button && hover == c && onButton) onButton(ctls[c].param);
+        }
         if (hover < 0) hideBubble();
     }
     void mouseLeave() { if (drag < 0) { hover = -1; hideBubble(); } }
     bool wheel(float x, float y, float steps) {
         const int c = hit({x, y});
-        if (c < 0 || ctls[c].kind == Kind::Stomp) return false;
+        if (c < 0 || !continuous(ctls[c].kind)) return false;
         set(ctls[c].param, clamp01(values[ctls[c].param] + steps * 0.02f), true);
         showBubble(c);
         return true;
@@ -130,6 +144,8 @@ public:
         }
         return -1;
     }
+    static bool continuous(Kind k) { return k == Kind::Knob || k == Kind::Slider; }
+    int master() const { return int(pedals.size()) - 1; }
     Xf xf(int pedal) const { const PedalDef& p = pedals[pedal]; return Xf::at(p.cx, p.cy, p.deg); }
 
 private:
@@ -161,6 +177,7 @@ private:
         cache = img; cacheScale = s;
         return cache;
     }
+    std::string namLine1 = "NO MODEL LOADED", namLine2 = "LOAD a .nam capture (WaveNet)"; bool namError = false;
     int drag = -1, hover = -1, pressed = -1, bubble = -1; float dragY = 0, dragV = 0; bool fineDrag = false;
     IRect bubbleRect;
 
@@ -191,13 +208,16 @@ private:
         }
         for (int p = 0; p < int(pedals.size()); ++p)
             if (pedals[p].onParam == id || id == Bypass) dirty.push_back(ledRect(p));
-        if (id == -2) dirty.push_back(ledRect(int(pedals.size()) - 1));
+        if (id == -2) dirty.push_back(ledRect(master()));
         if (bubble >= 0 && ctls[bubble].param == id) showBubble(bubble);
     }
     IRect ledRect(int p) const {
         const PedalDef& d = pedals[p]; const V2 l = ledPos(p);
         (void)d; return bg.bounds(xf(p), l.x - 40, l.y - 40, l.x + 40, l.y + 40);
     }
+    // NAM LCD window, pedal-local
+    static constexpr float kLcdX0 = -150, kLcdY0 = -21, kLcdX1 = 10, kLcdY1 = 11;
+    IRect lcdRect() const { return bg.bounds(xf(kNamPedal), kLcdX0 - 2, kLcdY0 - 2, kLcdX1 + 2, kLcdY1 + 2); }
     void showBubble(int c) {
         dirty.push_back(bubbleRect); bubble = c; bubbleRect = computeBubbleRect(c); dirty.push_back(bubbleRect);
     }
@@ -217,7 +237,8 @@ private:
     }
     V2 ledPos(int p) const {
         const PedalDef& d = pedals[p];
-        if (p == int(pedals.size()) - 1) return {d.w * 0.5f - 26.f, -d.h * 0.5f + 22.f};  // master: ACTIVE led
+        if (p == master()) return {d.w * 0.5f - 26.f, -d.h * 0.5f + 22.f};  // master: ACTIVE led
+        if (p == kNamPedal) return {135.f, -30.f};
         if (p == 2 || p == 3) return {-58.f, d.h * 0.5f - 34.f};                         // amp / EQ: beside the switch
         return {0, 8};
     }
@@ -233,6 +254,7 @@ private:
         pedals.push_back({"BUTCHER",      "10-BAND GRAPHIC EQ",    446, 342, 206, 212, 1.1f,  Col::hex(0xb9bab4), Col::hex(0x141414), Col::hex(0xd02a1e), Col::hex(0xff3b24), Silver, EqOn});
         pedals.push_back({"DROWNED",      "CHORUS",                247, 357, 112, 206, -2.2f, Col::hex(0x1d6b74), Col::hex(0xf2f4ef), Col::hex(0x9be3e6), Col::hex(0x47e9ff), Cream, ChOn});
         pedals.push_back({"CRYPT ECHO",   "ANALOG VOICE DELAY",    95,  345, 112, 206, 2.4f,  Col::hex(0x3b2858), Col::hex(0xece3f7), Col::hex(0xb497e8), Col::hex(0xc06bff), Davies, DlOn});
+        pedals.push_back({"BRAIN JAR",    "NEURAL AMP",            640, 112, 330, 112, -1.3f, Col::hex(0x2b1d24), Col::hex(0xf1e6e9), Col::hex(0xff86ad), Col::hex(0xff4f9a), Davies, NamOn});
         pedals.push_back({"ZOMBI SS",     "MASTER",                985, 118, 250, 108, 1.2f,  Col::hex(0x121214), Col::hex(0xeae6dd), Col::hex(0xff2e88), Col::hex(0x22e5da), Davies, -1});
         // knobs (pedal-local coordinates; y down; pedals are centred on 0,0)
         addKnob(0, GateThresh, -28, -66, 14); addKnob(0, GateRelease, 28, -66, 14);
@@ -242,9 +264,17 @@ private:
         for (int i = 0; i < 11; ++i) ctls.push_back({Eq31 + i, Kind::Slider, 3, {-84.f + 16.6f * i + (i == 10 ? 4.f : 0.f), -36}, 7});
         addKnob(4, ChRate, -30, -66, 14); addKnob(4, ChDepth, 30, -66, 14); addKnob(4, ChMix, 0, -30, 10);
         addKnob(5, DlTime, -30, -66, 14); addKnob(5, DlFeedback, 30, -66, 14); addKnob(5, DlMix, 0, -30, 10);
-        addKnob(6, InputTrim, -88, 4, 14); addKnob(6, OutputLevel, -38, 4, 14);
+        // NAM slot (index kNamPedal)
+        addKnob(kNamPedal, NamInput, 40, -22, 13); addKnob(kNamPedal, NamLevel, 86, -22, 13);
+        ctls.push_back({BtnLoad, Kind::Button, kNamPedal, {-128, 33}, 16});
+        ctls.push_back({BtnEject, Kind::Button, kNamPedal, {-86, 33}, 16});
+        ctls.push_back({NamPost, Kind::Toggle, kNamPedal, {-20, 33}, 11});
+        ctls.push_back({NamLite, Kind::Toggle, kNamPedal, {62, 33}, 11});
+        ctls.push_back({NamOn, Kind::Stomp, kNamPedal, {135, 18}, 16});
+        const int M = int(pedals.size()) - 1;
+        addKnob(M, InputTrim, -88, 4, 14); addKnob(M, OutputLevel, -38, 4, 14);
         for (int p = 0; p < 6; ++p) ctls.push_back({pedals[p].onParam, Kind::Stomp, p, {0, pedals[p].h * 0.5f - 34.f}, 16});
-        ctls.push_back({Bypass, Kind::Stomp, 6, {62, 10}, 16});
+        ctls.push_back({Bypass, Kind::Stomp, M, {62, 10}, 16});
     }
 
     // ---------------------------------------------------------- background
@@ -267,7 +297,7 @@ private:
         paintSetlist(cv);
         paintString(cv, {620, 565}, 1.45f, 9);
         paintPick(cv, {880, 615}, 28, Col(0.95f, 0.45f, 0.08f));
-        paintPick(cv, {575, 118}, -40, Col(0.2f, 0.2f, 0.22f));
+        paintPick(cv, {560, 206}, -40, Col(0.2f, 0.2f, 0.22f));
         // cigarette butts everywhere
         const float butts[][3] = {{495, 540, 30}, {530, 556, 110}, {760, 530, -20}, {800, 660, 60}, {965, 535, 170}, {1150, 495, 80},
                                   {390, 522, -60}, {255, 492, 15}, {60, 490, 95}, {160, 660, -30}, {690, 628, 140}, {650, 196, -15},
@@ -281,7 +311,7 @@ private:
         paintTape(cv, {1158, 445}, 82, 60, 30, Col(0.16f, 0.16f, 0.17f), 61);
         paintTape(cv, {22, 445}, 95, 64, 30, Col(0.16f, 0.16f, 0.17f), 62);
         paintTape(cv, {590, 632}, 3, 250, 30, Col(0.15f, 0.15f, 0.16f), 63);
-        cv.text(Xf::at(590, 632, 3), 0, 6, 15, Italic, "ZOMBI SS RIG 2.0 - DON'T TOUCH", Col(0.92f, 0.92f, 0.88f, 0.82f), 0.5f, 0.02f);
+        cv.text(Xf::at(590, 632, 3), 0, 6, 15, Italic, "ZOMBI SS RIG 2.1 - DON'T TOUCH", Col(0.92f, 0.92f, 0.88f, 0.82f), 0.5f, 0.02f);
     }
     void paintSetlist(Canvas& cv) const {
         const Xf T = Xf::at(262, 580, -7);
@@ -357,17 +387,21 @@ private:
             // DC daisy chain from the master brick
             {
                 Cable c; c.r = 1.9f; c.col = Col(0.05f, 0.05f, 0.05f);
-                V2 prev = W(6, {-pedals[6].w * 0.5f, 30});
-                for (int p = 0; p < 6; ++p) {
+                const int M = master();
+                V2 prev = W(M, {-pedals[M].w * 0.5f, 30});
+                for (int i = 0; i < M; ++i) {   // master -> NAM slot -> floor pedals right to left
+                    const int p = i == 0 ? kNamPedal : i - 1;
                     const V2 b = W(p, jackDc(p) + V2{0, -12});
                     c.pts = bezier(prev, prev + V2{-20, 40}, b + V2{20, -35}, b, 30); paintCable(cv, c); prev = b;
                 }
             }
             return;
         }
-        for (int p = 0; p < 6; ++p) {
-            paintPlug(cv, xf(p), jackIn(p), 1.f);
-            paintPlug(cv, xf(p), jackOut(p), -1.f);
+        for (int p = 0; p < master(); ++p) {
+            if (p != kNamPedal) {   // the NAM slot is an internal stage: power only
+                paintPlug(cv, xf(p), jackIn(p), 1.f);
+                paintPlug(cv, xf(p), jackOut(p), -1.f);
+            }
             // DC barrel plug at the top edge
             const Xf T = xf(p).then(jackDc(p).x, jackDc(p).y);
             auto D = [](V2 q) { return sdRoundRect(q - V2{0, -9}, 5, 9, 2.5f); };
@@ -380,7 +414,7 @@ private:
     void paintPedalBody(Canvas& cv, int idx) const {
         const PedalDef& P = pedals[idx];
         const Xf T = xf(idx);
-        const float hw = P.w * 0.5f, hh = P.h * 0.5f, rad = idx == 6 ? 9.f : 12.f;
+        const float hw = P.w * 0.5f, hh = P.h * 0.5f, rad = idx == master() || idx == kNamPedal ? 9.f : 12.f;
         auto D = [&](V2 p) { return sdRoundRect(p, hw, hh, rad); };
         dropShadow(cv, T, -hw - 6, -hh - 6, hw + 6, hh + 6, D, 9.f, 11.f, 0.7f);
         dropShadow(cv, T, -hw - 2, -hh - 2, hw + 2, hh + 2, D, 2.5f, 2.5f, 0.6f);
@@ -433,11 +467,12 @@ private:
                      [&](V2 p) { return sdSegment(p, a, b, wdt); }, [&](V2, float) { return Col(0.75f, 0.75f, 0.72f, eq ? 0.18f : 0.3f); });
         }
         if (amp) paintAmpPanel(cv, T, P);
-        if (idx == 6) paintMasterPanel(cv, T, P);
+        if (idx == master()) paintMasterPanel(cv, T, P);
+        if (idx == kNamPedal) paintNamPanel(cv, T, P);
         // markings around knobs
         for (const Ctl& k : ctls) {
             if (k.pedal != idx) continue;
-            if (k.kind == Kind::Knob) paintKnobScale(cv, T, k, (amp || idx == 6) ? P.ink : P.ink);
+            if (k.kind == Kind::Knob) paintKnobScale(cv, T, k, P.ink);
             if (k.kind == Kind::Slider) paintSliderSlot(cv, T, k, P);
             if (k.kind == Kind::Stomp) paintStompBase(cv, T, k);
         }
@@ -446,7 +481,7 @@ private:
         cv.shape(T, l.x - 9, l.y - 9, l.x + 9, l.y + 9, [&](V2 p) { return len(p - l) - 6.2f; },
                  [&](V2 p, float d) { const float v = 0.5f + 0.35f * clamp01(-(p.y - l.y) / 6.f) + 0.2f * smooth(-1.5f, 0, d); return Col(v, v, v * 0.97f); });
         // names
-        if (idx < 6 && !amp) {
+        if (idx < 6 && !amp) {   // the six floor pedals
             const float ny = eq ? hh - 94.f : 16.f;
             const float sz = std::strlen(P.name) > 9 ? 16.f : 19.f;
             cv.text(T, 0, ny + 18, sz, Black, P.name, P.ink, 0.5f, 0.02f);
@@ -484,6 +519,27 @@ private:
                 return Col(v, v, v * 0.95f);
             });
         }
+    }
+    void paintNamPanel(Canvas& cv, const Xf& T, const PedalDef& P) const {
+        const float hw = P.w * 0.5f, hh = P.h * 0.5f;
+        cv.text(T, -hw + 15, -hh + 25, 16, Black, P.name, P.accent, 0.f, 0.02f);
+        cv.text(T, -hw + 112, -hh + 25, 6.8f, Bold, P.sub, P.ink.withA(0.85f), 0.f, 0.22f);
+        cv.text(T, 135, -hh + 13, 6.5f, Bold, "ON", P.ink.withA(0.8f), 0.5f, 0.2f);
+        // LCD bezel (the glass is dynamic)
+        auto D = [](V2 p) { return sdRoundRect(p - V2{(kLcdX0 + kLcdX1) * 0.5f, (kLcdY0 + kLcdY1) * 0.5f}, (kLcdX1 - kLcdX0) * 0.5f + 4, (kLcdY1 - kLcdY0) * 0.5f + 4, 3); };
+        cv.shape(T, kLcdX0 - 6, kLcdY0 - 6, kLcdX1 + 6, kLcdY1 + 6, D, [](V2 p, float d) {
+            const float v = 0.07f + 0.05f * clamp01(-p.y / 20.f + 0.5f) + 0.12f * smooth(-1.2f, 0.f, d);
+            return Col(v, v, v * 1.05f);
+        });
+        // switch legends
+        const Col ink = P.ink.withA(0.8f);
+        cv.text(T, -20 - 16, 36, 6.3f, Bold, "PRE", ink, 1.f, 0.1f);
+        cv.text(T, -20 + 16, 36, 6.3f, Bold, "POST", ink, 0.f, 0.1f);
+        cv.text(T, -20, 22, 5.5f, Bold, "AMP", ink.withA(0.55f), 0.5f, 0.25f);
+        cv.text(T, 62 - 16, 36, 6.3f, Bold, "FULL", ink, 1.f, 0.1f);
+        cv.text(T, 62 + 16, 36, 6.3f, Bold, "LITE", ink, 0.f, 0.1f);
+        cv.text(T, 62, 22, 5.5f, Bold, "SIZE", ink.withA(0.55f), 0.5f, 0.25f);
+        cv.text(T, -hw + 15, hh - 7, 5.5f, Bold, "LOADS .NAM FILES  -  NOT INCLUDED", ink.withA(0.5f), 0.f, 0.2f);
     }
     void paintMasterPanel(Canvas& cv, const Xf& T, const PedalDef& P) const {
         const Col pink = P.accent, cyan = P.led;
@@ -545,13 +601,16 @@ private:
             const Xf T = xf(k.pedal);
             if (k.kind == Kind::Knob) drawKnob(fr, T, k, values[k.param], pedals[k.pedal].style);
             else if (k.kind == Kind::Slider) drawSliderCap(fr, T, k, values[k.param], pedals[k.pedal]);
+            else if (k.kind == Kind::Toggle) drawToggle(fr, T, k, values[k.param] > 0.5f, pedals[k.pedal]);
+            else if (k.kind == Kind::Button) drawButton(fr, T, k, c == pressed, pedals[k.pedal]);
             else drawStomp(fr, T, k, c == pressed);
         }
+        if (!intersect(lcdRect(), r).empty()) drawLcd(fr);
         for (int p = 0; p < int(pedals.size()); ++p) {
             if (intersect(ledRect(p), r).empty()) continue;
-            const bool on = p == 6 ? values[Bypass] < 0.5f : values[pedals[p].onParam] > 0.5f && values[Bypass] < 0.5f;
+            const bool on = p == master() ? values[Bypass] < 0.5f : values[pedals[p].onParam] > 0.5f && values[Bypass] < 0.5f;
             drawLed(fr, xf(p), ledPos(p), pedals[p].led, on);
-            if (p == 6) drawLed(fr, xf(p), {22, 10}, Col(1.f, 0.2f, 0.1f), meter > 0.97f);
+            if (p == master()) drawLed(fr, xf(p), {22, 10}, Col(1.f, 0.2f, 0.1f), meter > 0.97f);
         }
         if (bubble >= 0 && !intersect(bubbleRect, r).empty()) drawBubble(fr, bubble);
         fr.resetClip();
@@ -612,6 +671,59 @@ private:
         });
         cv.shape(S, -7, -1, 7, 1, [](V2 p) { return sdSegment(p, {-5.5f, 0}, {5.5f, 0}, 0.6f); },
                  [&](V2, float) { return k.param == EqLevel ? Col(0.1f, 0.1f, 0.1f) : P.accent; });
+    }
+    static void drawToggle(Canvas& cv, const Xf& T, const Ctl& k, bool on, const PedalDef& P) {
+        const Xf S = T.then(k.pos.x, k.pos.y);
+        auto D = [](V2 p) { return sdRoundRect(p, 11.f, 4.5f, 4.5f); };
+        cv.shape(S, -13, -7, 13, 7, D, [](V2 p, float d) {
+            const float v = 0.03f + 0.04f * clamp01(p.y / 4.f + 0.5f) + 0.25f * smooth(-1.f, 0.f, d);
+            return Col(v, v, v);
+        });
+        const V2 c = {on ? 6.f : -6.f, 0};
+        dropShadow(cv, S, c.x - 8, -8, c.x + 8, 8, [&](V2 p) { return len(p - c) - 4.6f; }, 1.5f, 1.5f, 0.6f);
+        cv.shape(S, c.x - 6, -6, c.x + 6, 6, [&](V2 p) { return len(p - c) - 4.6f; }, [&](V2 p, float d) {
+            const V2 q = p - c; const float spec = std::exp(-len(q - V2{-1.4f, -1.6f}) * 0.8f) * 0.5f;
+            float v = 0.6f - 0.06f * q.y + spec;
+            if (d > -0.8f) v *= 0.6f;
+            return Col(v, v, v * 1.02f);
+        });
+        (void)P;
+    }
+    static void drawButton(Canvas& cv, const Xf& T, const Ctl& k, bool down, const PedalDef& P) {
+        const Xf S = T.then(k.pos.x, k.pos.y + (down ? 0.6f : 0.f));
+        auto D = [](V2 p) { return sdRoundRect(p, 18.f, 7.5f, 3.5f); };
+        dropShadow(cv, S, -22, -11, 22, 11, D, down ? 0.8f : 1.8f, 2.f, 0.7f);
+        const bool load = k.param == BtnLoad;
+        cv.shape(S, -20, -9, 20, 9, D, [&](V2 p, float d) {
+            Col c = load ? P.accent * 0.78f : Col(0.2f, 0.19f, 0.2f);
+            c = c * ((down ? 0.8f : 1.f) * (1.08f - 0.05f * p.y));
+            if (d > -1.2f) c = c * 0.65f;
+            return c;
+        });
+        cv.text(S, 0, 2.6f, 7.2f, Bold, load ? "LOAD" : "EJECT", load ? Col(0.1f, 0.05f, 0.07f) : P.ink, 0.5f, 0.15f);
+    }
+    void drawLcd(Canvas& cv) const {
+        const Xf T = xf(kNamPedal);
+        auto D = [](V2 p) { return sdRoundRect(p - V2{(kLcdX0 + kLcdX1) * 0.5f, (kLcdY0 + kLcdY1) * 0.5f}, (kLcdX1 - kLcdX0) * 0.5f, (kLcdY1 - kLcdY0) * 0.5f, 1.5f); };
+        const bool on = values[NamOn] > 0.5f && values[Bypass] < 0.5f;
+        const Col glass = on ? Col(0.06f, 0.13f, 0.08f) : Col(0.05f, 0.07f, 0.055f);
+        cv.shape(T, kLcdX0 - 1, kLcdY0 - 1, kLcdX1 + 1, kLcdY1 + 1, D, [&](V2 p, float) {
+            const float scan = 0.94f + 0.06f * (int(p.y * 2.f) & 1);
+            return glass * (scan * (1.1f - 0.25f * clamp01((p.y - kLcdY0) / (kLcdY1 - kLcdY0))));
+        });
+        const Col fg = namError ? Col(1.f, 0.42f, 0.3f) : on ? Col(0.55f, 1.f, 0.62f) : Col(0.3f, 0.52f, 0.33f);
+        const float maxW = kLcdX1 - kLcdX0 - 10;
+        cv.text(T, kLcdX0 + 5, kLcdY0 + 13, 9.5f, Mono, fit(namLine1, Mono, 9.5f, maxW).c_str(), fg, 0.f);
+        cv.text(T, kLcdX0 + 5, kLcdY0 + 26, 7.f, Mono, fit(namLine2, Mono, 7.f, maxW).c_str(), fg.withA(0.75f), 0.f);
+    }
+    // shorten a string with "..." so it fits in `w` logical pixels
+    static std::string fit(std::string s, int font, float size, float w) {
+        if (Fonts::width(font, s.c_str(), size) <= w) return s;
+        while (!s.empty() && Fonts::width(font, (s + "...").c_str(), size) > w) {
+            while (!s.empty() && (static_cast<unsigned char>(s.back()) & 0xC0) == 0x80) s.pop_back();   // whole UTF-8 chars
+            if (!s.empty()) s.pop_back();
+        }
+        return s + "...";
     }
     static void drawStomp(Canvas& cv, const Xf& T, const Ctl& k, bool down) {
         const Xf S = T.then(k.pos.x, k.pos.y);

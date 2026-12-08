@@ -8,8 +8,19 @@
 
 namespace zombi {
 
-class Processor final : public IComponent, public IAudioProcessor, public IProcessContextRequirements {
+class Processor final : public IComponent, public IAudioProcessor, public IProcessContextRequirements, public IConnectionPoint {
     zdsp::Rig rig;
+    // ---- NAM slot plumbing. Packages are built on the message/UI thread and
+    // handed to the audio thread through `incoming`; retired ones come back
+    // through `graveyard` and are deleted on the next non-audio call.
+    using Package = zdsp::nam::NamPackage;
+    Package unloadMarker;                                   // address means "unload"
+    std::atomic<Package*> incoming{nullptr}, graveyard{nullptr};
+    std::mutex namMutex;                                    // guards the strings below (never taken on the audio thread)
+    std::string namPath, namName, namDetail; bool namOk = false;
+    std::atomic<int> namLatency{0};
+    IHostApplication* host = nullptr;
+    IConnectionPoint* peer = nullptr;
     SpeakerArrangement in = SpeakerArr::kStereo, out = SpeakerArr::kStereo;
     bool inputActive = true, outputActive = true;
     double rate = 48000.;
@@ -35,11 +46,75 @@ public:
     tresult PLUGIN_API queryInterface(const TUID iid, void** obj) override {
         if (same(iid, IAudioProcessor_iid)) return provide(obj, static_cast<IAudioProcessor*>(this));
         if (same(iid, IProcessContextRequirements_iid)) return provide(obj, static_cast<IProcessContextRequirements*>(this));
+        if (same(iid, IConnectionPoint_iid)) return provide(obj, static_cast<IConnectionPoint*>(this));
         if (same(iid, IComponent_iid) || same(iid, FUnknown_iid) || same(iid, IPluginBase_iid)) return provide(obj, static_cast<IComponent*>(this));
         return provide(obj, nullptr);
     }
-    tresult PLUGIN_API initialize(FUnknown*) override { return kResultOk; }
-    tresult PLUGIN_API terminate() override { return kResultOk; }
+    ~Processor() {
+        collectGarbage();
+        if (auto* p = incoming.exchange(nullptr)) if (p != &unloadMarker) delete p;
+        delete rig.setNamNow(nullptr);
+        if (host) host->release();
+    }
+    tresult PLUGIN_API initialize(FUnknown* ctx) override {
+        if (ctx && !host) ctx->queryInterface(IHostApplication_iid, (void**)&host);
+        return kResultOk;
+    }
+    tresult PLUGIN_API terminate() override { if (host) { host->release(); host = nullptr; } peer = nullptr; return kResultOk; }
+
+    // ---- IConnectionPoint
+    tresult PLUGIN_API connect(IConnectionPoint* other) override { if (!other) return kInvalidArgument; peer = other; return kResultOk; }
+    tresult PLUGIN_API disconnect(IConnectionPoint* other) override { if (peer == other) peer = nullptr; return kResultOk; }
+    tresult PLUGIN_API notify(IMessage* msg) override {
+        if (!msg || !msg->getMessageID()) return kInvalidArgument;
+        if (!std::strcmp(msg->getMessageID(), kMsgNamLoad)) { loadNam(getText(msg->getAttributes(), "path"), false); sendInfo(); return kResultOk; }
+        if (!std::strcmp(msg->getMessageID(), kMsgNamQuery)) { sendInfo(); return kResultOk; }
+        return kResultFalse;
+    }
+    void sendInfo() {
+        collectGarbage();
+        if (!peer) return;
+        IMessage* m = newMessage(host, kMsgNamInfo); if (!m) return;
+        { std::lock_guard<std::mutex> lock(namMutex);
+          auto* a = m->getAttributes();
+          setText(a, "path", namPath); setText(a, "name", namName); setText(a, "detail", namDetail);
+          if (a) { a->setInt("ok", namOk ? 1 : 0); a->setInt("latency", int64(getLatencySamples())); } }
+        peer->notify(m); m->release();
+    }
+    void collectGarbage() { delete graveyard.exchange(nullptr); }
+    // Load (or with an empty path, unload) a .nam file. Non-audio thread.
+    // On failure the current model keeps playing. From a preset (fromState) the
+    // path is remembered so a preset whose model is missing on this machine keeps
+    // its reference; from the editor the previous model and path stay in place.
+    void loadNam(const std::string& path, bool fromState = true) {
+        collectGarbage();
+        Package* pkg = nullptr; std::string err;
+        if (path.empty()) pkg = &unloadMarker;
+        else {
+            auto p = std::make_unique<Package>();
+            if (p->load(path, rate)) pkg = p.release(); else err = p->model.error;
+        }
+        std::lock_guard<std::mutex> lock(namMutex);
+        if (!pkg && !fromState) { namDetail = "LOAD FAILED: " + err; return; }
+        namPath = path;
+        if (!pkg) { namOk = false; namName = "load failed"; namDetail = err; return; }
+        if (pkg == &unloadMarker) { namOk = false; namName.clear(); namDetail.clear(); namLatency = 0; }
+        else {
+            const auto& i = pkg->model.info;
+            namOk = true; namName = i.name;
+            namDetail = i.gear;
+            if (pkg->model.subs.size() > 1) namDetail += namDetail.empty() ? "Lite/Full" : " - Lite/Full";
+            if (i.sampleRate != int(std::lround(rate))) namDetail += " - resampled " + std::to_string(i.sampleRate / 1000) + "k";
+            namLatency = pkg->runner.latency();
+        }
+        if (auto* old = incoming.exchange(pkg)) if (old != &unloadMarker) delete old;
+    }
+    // Not processing (setupProcessing / setActive): apply any queued package now.
+    void applyIncomingNow() {
+        if (auto* p = incoming.exchange(nullptr)) delete rig.setNamNow(p == &unloadMarker ? nullptr : p);
+        collectGarbage();
+        if (auto* r = rig.takeRetired()) delete r;
+    }
     tresult PLUGIN_API getControllerClassId(TUID dst) override { std::memcpy(dst, controllerID, 16); return kResultOk; }
     tresult PLUGIN_API setIoMode(IoMode) override { return kResultOk; }
     int32 PLUGIN_API getBusCount(MediaType type, BusDirection dir) override { return type == kAudio && (dir == kInput || dir == kOutput); }
@@ -64,28 +139,35 @@ public:
         arr = dir == kInput ? in : out; return kResultOk;
     }
     tresult PLUGIN_API setActive(TBool on) override {
-        if (on) { consumeRestore(); rig.prepare(rate); }
+        if (on) { consumeRestore(); applyIncomingNow(); rig.prepare(rate); refreshLatency(); }
         return kResultOk;
     }
     tresult PLUGIN_API setState(IBStream* s) override {
-        State tmp{}; if (!readState(s, tmp)) return kResultFalse;
-        std::lock_guard<std::mutex> lock(stateMutex); restored = tmp; pending.store(true, std::memory_order_release);
+        State tmp{}; std::string path;
+        if (!readState(s, tmp, &path)) return kResultFalse;
+        { std::lock_guard<std::mutex> lock(stateMutex); restored = tmp; pending.store(true, std::memory_order_release); }
+        std::string current; { std::lock_guard<std::mutex> lock(namMutex); current = namPath; }
+        if (path != current) { loadNam(path); sendInfo(); }
         return kResultOk;
     }
     tresult PLUGIN_API getState(IBStream* s) override {
         State tmp{};
         { std::lock_guard<std::mutex> lock(stateMutex);
           if (pending.load()) tmp = restored; else for (int i = 0; i < StateCount; ++i) tmp[i] = published[i].load(); }
-        return writeState(s, tmp);
+        std::string path; { std::lock_guard<std::mutex> lock(namMutex); path = namPath; }
+        return writeState(s, tmp, path);
     }
     tresult PLUGIN_API canProcessSampleSize(int32 size) override { return size == kSample32 || size == kSample64 ? kResultOk : kResultFalse; }
-    uint32 PLUGIN_API getLatencySamples() override { return uint32(rig.latencySamples()); }
+    uint32 PLUGIN_API getLatencySamples() override { return uint32(rig.osLatency() + namLatency.load()); }
+    void refreshLatency() { auto* p = rig.namPackage(); namLatency = p ? p->runner.latency() : 0; }
     uint32 PLUGIN_API getProcessContextRequirements() override { return 0; }
     tresult PLUGIN_API setupProcessing(ProcessSetup& s) override {
         if (!std::isfinite(s.sampleRate) || s.sampleRate < 22050 || s.sampleRate > 384000 || canProcessSampleSize(s.symbolicSampleSize) != kResultOk) return kResultFalse;
         rate = s.sampleRate;
         mono.assign(zdsp::Rig::kMaxBlock, 0.f); wet.assign(zdsp::Rig::kMaxBlock, 0.f);
+        applyIncomingNow();
         rig.prepare(rate);
+        refreshLatency();
         return kResultOk;
     }
     tresult PLUGIN_API setProcessing(TBool) override { return kResultOk; }
@@ -124,6 +206,9 @@ public:
         const unsigned csr = _mm_getcsr(); _mm_setcsr(csr | 0x8040);  // flush denormals to zero
 #endif
         consumeRestore();
+        if (!rig.namBusy() && incoming.load(std::memory_order_relaxed)) {
+            if (auto* p = incoming.exchange(nullptr)) rig.offerNam(p == &unloadMarker ? nullptr : p);
+        }
         if (d.numSamples < 0 || canProcessSampleSize(d.symbolicSampleSize) != kResultOk) return kInvalidArgument;
         struct Cursor { IParamValueQueue* q = nullptr; int index = 0, total = 0, offset = 0; double value = 0;
             void advance() { while (index < total) if (q->getPoint(index++, offset, value) == kResultOk && std::isfinite(value)) return; q = nullptr; } };
@@ -155,6 +240,7 @@ public:
             }
             start = end;
         } while (start < d.numSamples);
+        if (!graveyard.load(std::memory_order_relaxed)) if (auto* r = rig.takeRetired()) graveyard.store(r);
         // input peak meter for the editor's clip LED (held ~0.4 s)
         if (rig.inPeak >= meterHold) { meterHold = std::min(1.f, rig.inPeak); meterCountdown = int(0.4 * rate); }
         else if ((meterCountdown -= std::max(0, d.numSamples)) <= 0) meterHold = std::min(1.f, rig.inPeak);

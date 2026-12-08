@@ -1,7 +1,8 @@
-// ZOMBI SS rehearsal rig: gate -> screamer -> amp -> graphic EQ -> chorus -> delay.
+// ZOMBI SS rehearsal rig: gate -> [NAM pre] -> screamer -> amp -> [NAM post] -> graphic EQ -> chorus -> delay.
 // Output is an amp "line out" (pre-cabinet). Put a cabinet IR after it.
 #pragma once
 #include "Filters.hpp"
+#include "Nam.hpp"
 #include "Oversampler.hpp"
 #include "../Params.hpp"
 #include <vector>
@@ -251,14 +252,21 @@ public:
         fsO = fs * float(os.factor);
         std::fill(std::begin(dryLine), std::end(dryLine), 0.0f); dryPos = 0;
         gate.prepare(fs); ts.prepare(fsO); amp.prepare(fsO); eq.prepare(fs); chorus.prepare(fs); delay.prepare(fs);
-        for (Fade* f : {&fGate, &fTs, &fAmp, &fEq, &fCh, &fDl}) f->prepare(fs);
+        for (Fade* f : {&fGate, &fTs, &fAmp, &fEq, &fCh, &fDl, &fNam}) f->prepare(fs);
         fTsO.prepare(fsO); fAmpO.prepare(fsO);
         inTrim.setTime(20.0f, fs); outLvl.setTime(20.0f, fs); byp.s.setTime(8.0f, fs);
+        namIn.setTime(20.0f, fs); namOut.setTime(20.0f, fs); trans.setTime(2.5f, fs); trans.snap(1.0f);
+        namDly.allocate(2048);
+        if (nam) nam->prepare(hostRate);
+        if (namNext) namNext->prepare(hostRate);
+        hostRate_ = hostRate;
         applyParams(true);
         reset();
     }
     void reset() {
         os.reset(); gate.reset(); ts.reset(); amp.reset(); eq.reset(); chorus.reset(); delay.reset();
+        namDly.reset(); namRunning = false;
+        if (nam) nam->prepare(hostRate_);   // resamplers + nets back to the prewarmed state (no allocation at the same rate)
     }
     // normalized values, one per ParamId
     std::array<float, zombi::ParamCount> values{};
@@ -280,28 +288,62 @@ public:
         fGate.s.target = P(GateOn); fTs.s.target = fTsO.s.target = P(TsOn);
         fAmp.s.target = fAmpO.s.target = P(AmpOn); fEq.s.target = P(EqOn);
         fCh.s.target = P(ChOn); fDl.s.target = P(DlOn); byp.s.target = P(Bypass);
+        fNam.s.target = P(NamOn); namIn.target = dbToGain(P(NamInput)); namOut.target = dbToGain(P(NamLevel));
+        wantPost = P(NamPost) > 0.5f; wantLite = P(NamLite) > 0.5f;
         if (snap) {
             amp.snap(); delay.snap(); inTrim.snap(inTrim.target); outLvl.snap(outLvl.target);
-            for (Fade* f : {&fGate, &fTs, &fAmp, &fEq, &fCh, &fDl, &fTsO, &fAmpO, &byp}) f->s.snap(f->s.target);
+            for (Fade* f : {&fGate, &fTs, &fAmp, &fEq, &fCh, &fDl, &fTsO, &fAmpO, &byp, &fNam}) f->s.snap(f->s.target);
             ts.level.snap(ts.level.target); eq.level.snap(eq.level.target);
             chorus.rate.snap(chorus.rate.target); chorus.depth.snap(chorus.depth.target); chorus.mix.snap(chorus.mix.target);
             delay.fb.snap(delay.fb.target); delay.mix.snap(delay.mix.target);
+            namIn.snap(namIn.target); namOut.snap(namOut.target);
+            post = wantPost; lite = wantLite;
         }
     }
 
+    // ---- NAM slot (audio thread side). The caller builds packages off-thread.
+    // offerNam: queue a package (nullptr = unload). The swap happens under a
+    // short output mute; the previous package then appears in takeRetired().
+    bool offerNam(nam::NamPackage* p) {
+        if (namSwapWaiting) return false;
+        namNext = p; namSwapWaiting = true; return true;
+    }
+    nam::NamPackage* takeRetired() { auto* r = namRetired; namRetired = nullptr; return r; }
+    // immediate swap for offline use (render tool, tests); returns the old package
+    nam::NamPackage* setNamNow(nam::NamPackage* p) {
+        auto* old = nam; nam = p; if (nam) nam->prepare(hostRate_); namRunning = false; namDly.reset(); return old;
+    }
+    const nam::NamPackage* namPackage() const { return nam; }
+    bool namBusy() const { return namSwapWaiting; }
+
     // Mono in -> mono out, n <= kMaxBlock. Params must be applied by caller.
     void process(const float* in, float* out, int n) {
-        float up[Oversampler::kMaxFactor], gainBuf[kMaxBlock];
+        // structural changes (model swap, position, size) happen under a ~10 ms mute
+        const bool want = namSwapWaiting || wantPost != post || wantLite != lite;
+        if (want) {
+            trans.target = 0.0f;
+            if (trans.y < 1e-3f && !namRetired) {
+                if (namSwapWaiting) { namRetired = nam; nam = namNext; namNext = nullptr; namSwapWaiting = false; namDly.reset(); namRunning = false; }
+                if (lite != wantLite && nam) namRunning = false;     // restart from the prewarmed state
+                post = wantPost; lite = wantLite;
+                trans.target = 1.0f;
+            }
+        }
+        float up[Oversampler::kMaxFactor], gainBuf[kMaxBlock], x[kMaxBlock], y[kMaxBlock], dryIn[kMaxBlock];
         const int F = os.factor;
         for (int i = 0; i < n; ++i) {
             const float dry = in[i];
-            const float x = (std::isfinite(dry) ? dry : 0.0f) * inTrim.next();
+            dryIn[i] = std::isfinite(dry) ? dry : 0.0f;
+            x[i] = dryIn[i] * inTrim.next();
             // gate detector on the DI
             const float gw = fGate.s.next();
-            const float gg = gate.tick(x);
+            const float gg = gate.tick(x[i]);
             gainBuf[i] = 1.0f + gw * (gg - 1.0f);
+        }
+        if (nam && !post) namStage(x, n);
+        for (int i = 0; i < n; ++i) {
             // oversampled non-linear section
-            os.up(x, up);
+            os.up(x[i], up);
             for (int k = 0; k < F; ++k) {
                 float v = up[k];
                 const float wt = fTsO.s.next();
@@ -310,31 +352,73 @@ public:
                 if (wa > 1e-4f) v += wa * (amp.tick(v) - v);
                 up[k] = v;
             }
-            float y = os.down(up) * gainBuf[i];
-            { const float w = fEq.s.next(); if (w > 1e-4f) y += w * (eq.tick(y) - y); }
-            { const float w = fCh.s.next(); if (w > 1e-4f) y += w * (chorus.tick(y) - y); }
-            { const float w = fDl.s.next(); if (w > 1e-4f) y += w * (delay.tick(y) - y); else delay.tick(0.0f); }
-            y *= outLvl.next();
+            y[i] = os.down(up);
+        }
+        if (nam && post) namStage(y, n);
+        const int lat = latencySamples();
+        for (int i = 0; i < n; ++i) {
+            float v = y[i] * gainBuf[i];
+            { const float w = fEq.s.next(); if (w > 1e-4f) v += w * (eq.tick(v) - v); }
+            { const float w = fCh.s.next(); if (w > 1e-4f) v += w * (chorus.tick(v) - v); }
+            { const float w = fDl.s.next(); if (w > 1e-4f) v += w * (delay.tick(v) - v); else delay.tick(0.0f); }
+            v *= outLvl.next() * trans.next();
             // bypass path is delayed by the reported latency so it stays sample-aligned
-            dryLine[dryPos] = std::isfinite(dry) ? dry : 0.0f;
-            const float dd = dryLine[(dryPos - latencySamples()) & 7]; dryPos = (dryPos + 1) & 7;
+            dryLine[dryPos] = dryIn[i];
+            const float dd = dryLine[(dryPos - lat) & kDryMask]; dryPos = (dryPos + 1) & kDryMask;
+            // float smoothing stalls ~1e-5 short of 1.0 (k*(1-y) rounds away), which would leak
+            // the wet signal at -100 dB into a "bypassed" output: snap the last step
+            if (std::fabs(byp.s.target - byp.s.y) < 4e-5f) byp.s.y = byp.s.target;
             const float b = byp.s.next();
-            out[i] = y + b * (dd - y);
+            out[i] = v + b * (dd - v);
         }
         // keep the meters cheap: track input peak for the UI clip LED
         for (int i = 0; i < n; ++i) { const float a = std::fabs(in[i]); if (a > inPeak) inPeak = a; }
     }
     float inPeak = 0;     // read & cleared by processor
-    // measured low-frequency group delay of the IIR oversampler: 4.85 (8x), 4.43 (4x), 3.38 (2x) samples
-    int latencySamples() const { return os.factor >= 8 ? 5 : os.factor == 4 ? 4 : os.factor == 2 ? 3 : 0; }
+    // measured low-frequency group delay of the IIR oversampler: 4.85 (8x), 4.43 (4x), 3.38 (2x) samples,
+    // plus the NAM resamplers when a model is loaded and the host does not run at the model's rate
+    int latencySamples() const { return osLatency() + (nam ? nam->runner.latency() : 0); }
+    int osLatency() const { return os.factor >= 8 ? 5 : os.factor == 4 ? 4 : os.factor == 2 ? 3 : 0; }
 
 private:
-    float fs = 48000, fsO = 192000;
+    static constexpr int kDryMask = 1023;
+    float fs = 48000, fsO = 192000; double hostRate_ = 48000;
     Oversampler os;
     Gate gate; Screamer ts; Amp amp; GraphicEq eq; Chorus chorus; Delay delay;
-    Fade fGate, fTs, fAmp, fEq, fCh, fDl, fTsO, fAmpO, byp;
-    float dryLine[8] = {}; int dryPos = 0;
-    Smooth inTrim, outLvl;
+    Fade fGate, fTs, fAmp, fEq, fCh, fDl, fTsO, fAmpO, byp, fNam;
+    float dryLine[kDryMask + 1] = {}; int dryPos = 0;
+    Smooth inTrim, outLvl, namIn, namOut, trans;
+    // NAM slot state
+    nam::NamPackage* nam = nullptr;
+    nam::NamPackage* namNext = nullptr;
+    nam::NamPackage* namRetired = nullptr;
+    bool namSwapWaiting = false, namRunning = false, post = true, wantPost = true, lite = false, wantLite = false;
+    DelayLine namDly;   // keeps the latency constant while the slot is switched off
+
+    // Runs the loaded model in place on buf (host rate). When the slot is off the
+    // signal is only delayed by the resampler latency, so latency never changes.
+    void namStage(float* buf, int n) {
+        const int L = nam->runner.latency();
+        const bool on = fNam.active();
+        float wet[kMaxBlock];
+        if (on) {
+            auto& sub = nam->model.subs[size_t(nam->model.indexForSize(lite ? 0.0 : 1.0))];
+            if (!namRunning) { nam->runner.reset(); sub.net->reset(); namRunning = true; }
+            float in[kMaxBlock];
+            for (int i = 0; i < n; ++i) in[i] = buf[i] * namIn.next();
+            nam->runner.process(sub.net.get(), in, wet, n);
+        } else {
+            namRunning = false;
+            for (int i = 0; i < n; ++i) { namIn.next(); wet[i] = 0.0f; }
+        }
+        const float norm = nam->normGain;
+        for (int i = 0; i < n; ++i) {
+            namDly.push(buf[i]);
+            const float d = L > 0 ? namDly.read(float(L)) : buf[i];
+            const float w = fNam.s.next(), g = namOut.next() * norm;
+            buf[i] = d + w * (wet[i] * g - d);
+        }
+    }
 };
 
 } // namespace zdsp

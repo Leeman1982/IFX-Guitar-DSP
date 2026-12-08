@@ -7,6 +7,7 @@
 #endif
 #include <windows.h>
 #include <windowsx.h>
+#include <commdlg.h>
 #include "ui/Scene.hpp"
 
 namespace zombi {
@@ -28,12 +29,64 @@ class Editor final : public IPlugView, public IPlugViewContentScaleSupport {
     bool hostScale = false, tracking = false;
     int hoverCtl = -1;
     DWORD clipUntil = 0;
+    int namSeen = -1;
+
+    static std::string toUtf8(const wchar_t* w) {
+        const int n = WideCharToMultiByte(CP_UTF8, 0, w, -1, nullptr, 0, nullptr, nullptr);
+        if (n <= 1) return {};
+        std::string s(size_t(n - 1), '\0');
+        WideCharToMultiByte(CP_UTF8, 0, w, -1, &s[0], n, nullptr, nullptr);
+        return s;
+    }
+    static std::wstring toWide(const std::string& s) {
+        const int n = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, nullptr, 0);
+        if (n <= 1) return {};
+        std::wstring w(size_t(n - 1), L'\0');
+        MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, &w[0], n);
+        return w;
+    }
+    void syncNam() {
+        const int seq = ctl->namSeq.load();
+        if (seq == namSeen) return;
+        namSeen = seq;
+        const auto st = ctl->namStatus();
+        if (st.path.empty()) { scene.setNamText("NO MODEL LOADED", "LOAD a .nam capture (WaveNet)", false); return; }
+        const bool failed = st.detail.rfind("LOAD FAILED", 0) == 0;
+        if (!st.ok && !failed) {   // preset refers to a model that could not be loaded here
+            const size_t slash = st.path.find_last_of("/\\");
+            scene.setNamText("MISSING: " + st.path.substr(slash == std::string::npos ? 0 : slash + 1), st.detail, true);
+            return;
+        }
+        std::string d = st.detail;
+        if (st.latency > 0 && !failed) d += (d.empty() ? "" : " - ") + std::to_string(st.latency) + " smp latency";
+        scene.setNamText(st.name.empty() ? "(unnamed model)" : st.name, d, failed);
+    }
+    void browseNam() {
+        std::wstring file(32768, L'\0');
+        std::wstring dir;
+        { const auto st = ctl->namStatus();
+          const size_t slash = st.path.find_last_of("/\\");
+          if (slash != std::string::npos) dir = toWide(st.path.substr(0, slash)); }
+        OPENFILENAMEW of{}; of.lStructSize = sizeof of; of.hwndOwner = hwnd;
+        of.lpstrFilter = L"Neural Amp Modeler (*.nam)\0*.nam\0All files\0*.*\0";
+        of.lpstrFile = &file[0]; of.nMaxFile = DWORD(file.size());
+        of.lpstrInitialDir = dir.empty() ? nullptr : dir.c_str();
+        of.lpstrTitle = L"Load a NAM capture";
+        of.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_EXPLORER;
+        if (!GetOpenFileNameW(&of)) return;
+        const std::string path = toUtf8(file.c_str());
+        scene.setNamText("LOADING...", path, false);
+        refresh();
+        if (!ctl->requestNamLoad(path)) scene.setNamText("NOT CONNECTED", "host did not connect editor and processor", true);
+        // a load runs synchronously in the processor's notify(); the status arrives via namSeq
+    }
 
     void syncFromController() {
         for (int i = 0; i < StateCount; ++i) scene.setValue(i, ctl->values[i].load());
         const DWORD now = GetTickCount();
         if (ctl->values[InputPeak].load() > 0.89f) clipUntil = now + 500;
         scene.setMeter(int(clipUntil - now) > 0 ? 1.f : 0.f);
+        syncNam();
     }
     void refresh() {
         const zui::IRect r = scene.update();
@@ -108,6 +161,10 @@ public:
         scene.beginEdit = [this](int id) { ctl->begin(id); };
         scene.performEdit = [this](int id, float v) { ctl->perform(id, v); };
         scene.endEdit = [this](int id) { ctl->end(id); };
+        scene.onButton = [this](int id) {
+            if (id == zui::BtnLoad) browseNam();
+            else if (id == zui::BtnEject && !ctl->requestNamLoad(std::string())) scene.setNamText("NOT CONNECTED", "host did not connect editor and processor", true);
+        };
         for (int i = 0; i < StateCount; ++i) scene.values[i] = ctl->values[i].load();
     }
     ~Editor() { removed(); if (frame) frame->release(); ctl->release(); }

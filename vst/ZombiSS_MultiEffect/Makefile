@@ -9,7 +9,7 @@ BUNDLE := $(BUILD)/ZombiSS_MultiEffect.vst3/Contents
 ifneq (,$(findstring mingw,$(TARGET)))
 PLUGIN := $(BUNDLE)/x86_64-win/ZombiSS_MultiEffect.vst3
 CXXFLAGS += -msse2
-LIBS := -static -static-libgcc -static-libstdc++ -lgdi32 -luser32 -Wl,--exclude-all-symbols
+LIBS := -static -static-libgcc -static-libstdc++ -lgdi32 -luser32 -lcomdlg32 -Wl,--exclude-all-symbols
 else
 PLUGIN := $(BUNDLE)/x86_64-linux/ZombiSS_MultiEffect.so
 CXXFLAGS += -fPIC
@@ -44,4 +44,9 @@ endif
 host: $(HOST)
 $(HOST): tests/vsthost.cpp src/Common.hpp src/Params.hpp
 	@mkdir -p $(dir $@); $(CXX) $(CPPFLAGS) $(CXXFLAGS) $< -o $@ $(HOSTLIBS)
-.PHONY: all tools host
+# headless editor-scene checks (native)
+uitest: $(BUILD)/ui_test
+	$(BUILD)/ui_test
+$(BUILD)/ui_test: tests/ui_test.cpp src/ui/*.hpp src/ui/FontData.inc src/Params.hpp
+	@mkdir -p $(dir $@); $(CXX) $(CPPFLAGS) $(CXXFLAGS) -pthread $< -o $@
+.PHONY: all tools host uitest

@@ -1,23 +1,77 @@
 #pragma once
 #include "Common.hpp"
+#include "dsp/Nam.hpp"
+#include <mutex>
 namespace zombi {
-class Controller final : public IEditController {
+class Controller final : public IEditController, public IConnectionPoint {
 public:
     std::array<std::atomic<float>, ParamCount> values{};
     IComponentHandler* handler = nullptr;
+    IHostApplication* host = nullptr;
+    IConnectionPoint* peer = nullptr;
+    // NAM slot status for the editor (UI thread only, but guarded for safety)
+    struct NamStatus { std::string path, name, detail; bool ok = false; int latency = 0; };
+    std::mutex namMutex; NamStatus nam; std::atomic<int> namSeq{0};
     Controller() { for (int i = 0; i < ParamCount; ++i) values[i] = float(params()[i].defNorm()); }
-    ~Controller() { if (handler) handler->release(); }
+    ~Controller() { if (handler) handler->release(); if (host) host->release(); }
     ZOMBI_REFS
     tresult PLUGIN_API queryInterface(const TUID iid, void** obj) override {
-        return provide(obj, same(iid, IEditController_iid) || same(iid, IPluginBase_iid) || same(iid, FUnknown_iid) ? this : nullptr);
+        if (same(iid, IConnectionPoint_iid)) return provide(obj, static_cast<IConnectionPoint*>(this));
+        return provide(obj, same(iid, IEditController_iid) || same(iid, IPluginBase_iid) || same(iid, FUnknown_iid) ? static_cast<IEditController*>(this) : nullptr);
     }
-    tresult PLUGIN_API initialize(FUnknown*) override { return kResultOk; }
-    tresult PLUGIN_API terminate() override { return setComponentHandler(nullptr); }
-    tresult PLUGIN_API setComponentState(IBStream* s) override {
-        State st{}; if (!readState(s, st)) return kResultFalse;
-        for (int i = 0; i < StateCount; ++i) values[i] = st[i];
+    tresult PLUGIN_API initialize(FUnknown* ctx) override {
+        if (ctx && !host) ctx->queryInterface(IHostApplication_iid, (void**)&host);
         return kResultOk;
     }
+    tresult PLUGIN_API terminate() override { peer = nullptr; if (host) { host->release(); host = nullptr; } return setComponentHandler(nullptr); }
+    tresult PLUGIN_API setComponentState(IBStream* s) override {
+        State st{}; std::string path;
+        if (!readState(s, st, &path)) return kResultFalse;
+        for (int i = 0; i < StateCount; ++i) values[i] = st[i];
+        // show the preset's model straight away; the processor's report follows
+        NamStatus ns; ns.path = path;
+        if (!path.empty()) {
+            zdsp::nam::ModelInfo info; std::string err;
+            ns.ok = zdsp::nam::peekInfo(path, info, err);
+            ns.name = ns.ok ? info.name : "model missing"; ns.detail = ns.ok ? info.gear : err;
+        }
+        { std::lock_guard<std::mutex> lock(namMutex); ns.latency = nam.latency; nam = ns; }
+        ++namSeq;
+        return kResultOk;
+    }
+
+    // ---- IConnectionPoint
+    tresult PLUGIN_API connect(IConnectionPoint* other) override {
+        if (!other) return kInvalidArgument;
+        peer = other;
+        if (IMessage* m = newMessage(host, kMsgNamQuery)) { peer->notify(m); m->release(); }
+        return kResultOk;
+    }
+    tresult PLUGIN_API disconnect(IConnectionPoint* other) override { if (peer == other) peer = nullptr; return kResultOk; }
+    tresult PLUGIN_API notify(IMessage* msg) override {
+        if (!msg || !msg->getMessageID() || std::strcmp(msg->getMessageID(), kMsgNamInfo)) return kResultFalse;
+        auto* a = msg->getAttributes();
+        NamStatus ns; int64 ok = 0, lat = 0;
+        ns.path = getText(a, "path"); ns.name = getText(a, "name"); ns.detail = getText(a, "detail");
+        if (a) { a->getInt("ok", ok); a->getInt("latency", lat); }
+        ns.ok = ok != 0; ns.latency = int(lat);
+        bool latencyChanged;
+        { std::lock_guard<std::mutex> lock(namMutex); latencyChanged = ns.latency != nam.latency; nam = ns; }
+        ++namSeq;
+        if (latencyChanged && handler) handler->restartComponent(kLatencyChanged);
+        return kResultOk;
+    }
+    // Editor: ask the processor to load a .nam file (empty path = unload).
+    // Returns false when the host never connected processor and controller.
+    bool requestNamLoad(const std::string& path) {
+        if (!peer) return false;
+        IMessage* m = newMessage(host, kMsgNamLoad);
+        if (!m) return false;
+        setText(m->getAttributes(), "path", path);
+        peer->notify(m); m->release();
+        return true;
+    }
+    NamStatus namStatus() { std::lock_guard<std::mutex> lock(namMutex); return nam; }
     tresult PLUGIN_API setState(IBStream*) override { return kResultOk; }
     tresult PLUGIN_API getState(IBStream*) override { return kResultOk; }
     int32 PLUGIN_API getParameterCount() override { return ParamCount; }
@@ -42,8 +96,8 @@ public:
         char buf[128]{}; for (int i = 0; i < 127 && str[i]; ++i) buf[i] = str[i] < 128 ? char(str[i]) : ' ';
         const ParamDef& p = params()[id];
         if (p.map == Map::Switch) {
-            if (!std::strcmp(buf, "On") || !std::strcmp(buf, "1")) { value = 1; return kResultOk; }
-            if (!std::strcmp(buf, "Off") || !std::strcmp(buf, "0")) { value = 0; return kResultOk; }
+            if (!std::strcmp(buf, "On") || !std::strcmp(buf, "1") || !std::strcmp(buf, switchText(int(id), true))) { value = 1; return kResultOk; }
+            if (!std::strcmp(buf, "Off") || !std::strcmp(buf, "0") || !std::strcmp(buf, switchText(int(id), false))) { value = 0; return kResultOk; }
             return kResultFalse;
         }
         char* end = nullptr; const double plain = std::strtod(buf, &end);

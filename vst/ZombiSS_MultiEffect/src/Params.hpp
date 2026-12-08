@@ -1,5 +1,6 @@
 // Parameter table for ZOMBI SS Multi-Effect 2.x.
-// IDs are stable: never reorder, only append.
+// IDs are stable: never reorder, only append (new saved parameters go before
+// InputPeak, which is a meter and is never saved).
 #pragma once
 #include <algorithm>
 #include <array>
@@ -17,6 +18,7 @@ enum ParamId : int {
     ChOn, ChRate, ChDepth, ChMix,
     DlOn, DlTime, DlFeedback, DlMix,
     InputTrim, OutputLevel, Bypass,
+    NamOn, NamInput, NamLevel, NamPost, NamLite,   // 2.1: neural model slot
     InputPeak,            // read-only meter sent from processor to editor (not saved)
     ParamCount,
     StateCount = InputPeak
@@ -93,15 +95,27 @@ inline const std::array<ParamDef, ParamCount>& params() {
         {"Input Trim",         "INPUT",     "dB", Map::Linear, -12, 12, 0},
         {"Output Level",       "OUTPUT",    "dB", Map::Linear, -30, 12, 0},
         {"Bypass",             "BYPASS",    "",   Map::Switch, 0, 1, 0},
+
+        {"NAM On",             "ON",        "",   Map::Switch, 0, 1, 0},
+        {"NAM Input",          "INPUT",     "dB", Map::Linear, -18, 18, 0},
+        {"NAM Level",          "LEVEL",     "dB", Map::Linear, -24, 12, 0},
+        {"NAM Position",       "POST",      "",   Map::Switch, 0, 1, 1},   // 0: before drive + amp, 1: after amp
+        {"NAM Lite",           "LITE",      "",   Map::Switch, 0, 1, 0},   // smaller sub-model of A2 files
         {"Input Peak",         "PEAK",      "",   Map::Linear, 0, 1, 0},
     }};
     return t;
 }
 
+inline const char* switchText(int id, bool on) {
+    if (id == NamPost) return on ? "Post-amp" : "Pre-amp";
+    if (id == NamLite) return on ? "Lite" : "Full";
+    return on ? "On" : "Off";
+}
+
 inline void formatValue(int id, double norm, char* dst, size_t cap, bool unit = true) {
     const ParamDef& p = params()[id];
     double v = p.toPlain(norm);
-    if (p.map == Map::Switch) { std::snprintf(dst, cap, "%s", v > 0.5 ? "On" : "Off"); return; }
+    if (p.map == Map::Switch) { std::snprintf(dst, cap, "%s", switchText(id, v > 0.5)); return; }
     const char* u = unit && *p.unit ? p.unit : "";
     const char* sp = *u ? " " : "";
     if (p.map == Map::Knob)                std::snprintf(dst, cap, "%.1f", v);

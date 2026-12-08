@@ -1,4 +1,5 @@
-// Offline renderer: render <in.wav> <out.wav> [Param=plainValue ...]
+// Offline renderer: render <in.wav> <out.wav> [Param=plainValue ...] [nam=model.nam]
+// align=1 removes the reported latency so output lines up with the input.
 // Reads 16/24-bit PCM or 32-bit float WAV (first channel), writes 32-bit float mono WAV.
 #include "dsp/Rig.hpp"
 #include <cstdio>
@@ -6,6 +7,7 @@
 #include <cstring>
 #include <string>
 #include <vector>
+#include <memory>
 
 static bool readWav(const char* path, std::vector<float>& out, int& rate) {
     FILE* f = std::fopen(path, "rb"); if (!f) return false;
@@ -52,21 +54,34 @@ int main(int argc, char** argv) {
     std::vector<float> in; int rate = 0;
     if (!readWav(argv[1], in, rate)) { std::fprintf(stderr, "cannot read %s\n", argv[1]); return 1; }
     zdsp::Rig rig; rig.setDefaults();
+    std::string namPath; bool align = false;
     for (int a = 3; a < argc; ++a) {
         std::string s = argv[a]; auto eq = s.find('='); if (eq == std::string::npos) continue;
         std::string name = s.substr(0, eq); double v = std::atof(s.c_str() + eq + 1);
         if (name == "rate") { rate = int(v); continue; }
+        if (name == "nam") { namPath = s.substr(eq + 1); continue; }
+        if (name == "align") { align = v != 0; continue; }
         bool found = false;
         for (int i = 0; i < zombi::ParamCount; ++i)
             if (name == zombi::params()[i].title) { rig.values[i] = float(zombi::params()[i].toNorm(v)); found = true; }
         if (!found) { std::fprintf(stderr, "unknown parameter '%s'\n", name.c_str()); return 1; }
     }
+    std::unique_ptr<zdsp::nam::NamPackage> pkg;
+    if (!namPath.empty()) {
+        pkg = std::make_unique<zdsp::nam::NamPackage>();
+        if (!pkg->load(namPath, rate)) { std::fprintf(stderr, "NAM load failed: %s\n", pkg->model.error.c_str()); return 1; }
+        rig.setNamNow(pkg.get());
+    }
     rig.prepare(rate);
+    const int lat = align ? rig.latencySamples() : 0;
+    in.resize(in.size() + size_t(lat), 0.0f);
     std::vector<float> out(in.size());
     for (size_t i = 0; i < in.size(); i += zdsp::Rig::kMaxBlock) {
         int n = int(std::min<size_t>(zdsp::Rig::kMaxBlock, in.size() - i));
         rig.process(&in[i], &out[i], n);
     }
+    out.erase(out.begin(), out.begin() + lat);
+    rig.setNamNow(nullptr);
     writeWav(argv[2], out, rate);
     return 0;
 }

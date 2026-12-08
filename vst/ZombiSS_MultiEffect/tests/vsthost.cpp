@@ -2,12 +2,17 @@
 // Loads the built module only through its exported GetPluginFactory, the way a
 // DAW does, and checks: factory/classes, bus setup, 32/64-bit processing at odd
 // block sizes, sample-accurate parameter queues, bypass, latency report, state
-// round trip (processor -> controller), parameter metadata, and on Windows the
+// round trip (processor -> controller), parameter metadata, the NAM model slot
+// (load/unload messages, latency, state with model path), and on Windows the
 // editor opening in a real window.
-//   vsthost <path to module binary>
+//   vsthost <path to module binary> [extra.nam]
+// Without extra.nam the NAM checks use a small synthetic WaveNet written to a temp file.
 #include "Common.hpp"
 #include <cmath>
 #include <cstdio>
+#include <fstream>
+#include <map>
+#include <memory>
 #include <string>
 #include <vector>
 #ifdef _WIN32
@@ -103,6 +108,87 @@ template <class T> struct Rig {
     }
 };
 
+// ---- minimal IHostApplication with IMessage / IAttributeList, plus a message sink
+struct Attrs final : IAttributeList {
+    std::map<std::string, int64> ints; std::map<std::string, double> floats; std::map<std::string, std::vector<char>> bins;
+    HOST_REFS
+    tresult PLUGIN_API queryInterface(const TUID, void** o) override { *o = nullptr; return kNoInterface; }
+    tresult PLUGIN_API setInt(AttrID id, int64 v) override { ints[id] = v; return kResultOk; }
+    tresult PLUGIN_API getInt(AttrID id, int64& v) override { auto it = ints.find(id); if (it == ints.end()) return kResultFalse; v = it->second; return kResultOk; }
+    tresult PLUGIN_API setFloat(AttrID id, double v) override { floats[id] = v; return kResultOk; }
+    tresult PLUGIN_API getFloat(AttrID id, double& v) override { auto it = floats.find(id); if (it == floats.end()) return kResultFalse; v = it->second; return kResultOk; }
+    tresult PLUGIN_API setString(AttrID, const TChar*) override { return kNotImplemented; }
+    tresult PLUGIN_API getString(AttrID, TChar*, uint32) override { return kNotImplemented; }
+    tresult PLUGIN_API setBinary(AttrID id, const void* d, uint32 n) override { bins[id].assign((const char*)d, (const char*)d + n); return kResultOk; }
+    tresult PLUGIN_API getBinary(AttrID id, const void*& d, uint32& n) override {
+        auto it = bins.find(id); if (it == bins.end()) return kResultFalse; d = it->second.data(); n = uint32(it->second.size()); return kResultOk; }
+};
+struct Message final : IMessage {
+    std::atomic<uint32> refs{1}; std::string id; Attrs attrs;
+    uint32 PLUGIN_API addRef() override { return ++refs; }
+    uint32 PLUGIN_API release() override { auto n = --refs; if (!n) delete this; return n; }
+    tresult PLUGIN_API queryInterface(const TUID iid, void** o) override {
+        if (same(iid, IMessage_iid) || same(iid, FUnknown_iid)) { addRef(); *o = this; return kResultOk; } *o = nullptr; return kNoInterface; }
+    FIDString PLUGIN_API getMessageID() override { return id.c_str(); }
+    void PLUGIN_API setMessageID(FIDString i) override { id = i ? i : ""; }
+    IAttributeList* PLUGIN_API getAttributes() override { return &attrs; }
+};
+struct HostApp final : IHostApplication {
+    HOST_REFS
+    tresult PLUGIN_API queryInterface(const TUID iid, void** o) override {
+        if (same(iid, IHostApplication_iid) || same(iid, FUnknown_iid)) { *o = this; return kResultOk; } *o = nullptr; return kNoInterface; }
+    tresult PLUGIN_API getName(String128 n) override { zombi::label(n, "vsthost"); return kResultOk; }
+    tresult PLUGIN_API createInstance(TUID cid, TUID iid, void** o) override {
+        if (same((const char*)cid, (const char*)IMessage_iid) && same((const char*)iid, (const char*)IMessage_iid)) { *o = static_cast<IMessage*>(new Message); return kResultOk; }
+        *o = nullptr; return kResultFalse;
+    }
+};
+struct Sink final : IConnectionPoint {   // stands in for the controller to record NamInfo
+    HOST_REFS
+    int count = 0; int64 ok = -1, latency = -1; std::string name, detail, path;
+    tresult PLUGIN_API queryInterface(const TUID, void** o) override { *o = nullptr; return kNoInterface; }
+    tresult PLUGIN_API connect(IConnectionPoint*) override { return kResultOk; }
+    tresult PLUGIN_API disconnect(IConnectionPoint*) override { return kResultOk; }
+    tresult PLUGIN_API notify(IMessage* m) override {
+        if (std::strcmp(m->getMessageID(), zombi::kMsgNamInfo)) return kResultFalse;
+        auto* a = m->getAttributes(); ++count; a->getInt("ok", ok); a->getInt("latency", latency);
+        name = zombi::getText(a, "name"); detail = zombi::getText(a, "detail"); path = zombi::getText(a, "path");
+        return kResultOk;
+    }
+};
+static void sendLoad(IConnectionPoint* proc, const std::string& path) {
+    auto* m = new Message; m->id = zombi::kMsgNamLoad; m->attrs.setBinary("path", path.data(), uint32(path.size()));
+    proc->notify(m); m->release();
+}
+// Tiny deterministic A1-style WaveNet (4 channels, 3 layers) so the test needs no model files.
+static std::string writeTestNam() {
+    uint32_t seed = 12345; auto rnd = [&]() { seed = seed * 1664525u + 1013904223u; return (int(seed >> 9) % 2001 - 1000) / 2500.0; };
+    std::string w; int count = 0; auto add = [&](double v) { char b[32]; std::snprintf(b, sizeof b, "%s%.6f", count++ ? "," : "", v); w += b; };
+    for (int i = 0; i < 4; ++i) add(rnd() * 2);                                   // rechannel
+    for (int l = 0; l < 3; ++l) {
+        for (int i = 0; i < 4 * 4 * 3; ++i) add(rnd());                           // conv
+        for (int i = 0; i < 4; ++i) add(rnd() * 0.1);                             // conv bias
+        for (int i = 0; i < 4; ++i) add(rnd());                                   // input mixin
+        for (int i = 0; i < 16; ++i) add(rnd());                                  // 1x1
+        for (int i = 0; i < 4; ++i) add(rnd() * 0.1);                             // 1x1 bias
+    }
+    for (int i = 0; i < 4; ++i) add(rnd());                                       // head
+    add(0.0);                                                                     // head bias
+    add(0.5);                                                                     // head_scale
+    std::string j = "{\"version\":\"0.5.4\",\"architecture\":\"WaveNet\",\"sample_rate\":48000,"
+        "\"metadata\":{\"name\":\"vsthost synthetic\",\"loudness\":-20.0,\"gear_make\":\"Test\"},"
+        "\"config\":{\"layers\":[{\"input_size\":1,\"condition_size\":1,\"head_size\":1,\"channels\":4,\"kernel_size\":3,"
+        "\"dilations\":[1,2,4],\"activation\":\"Tanh\",\"gated\":false,\"head_bias\":true}],\"head\":null,\"head_scale\":0.5},"
+        "\"weights\":[" + w + "]}";
+#ifdef _WIN32
+    char dir[MAX_PATH]; GetTempPathA(MAX_PATH, dir); std::string path = std::string(dir) + "zss_vsthost_test.nam";
+#else
+    std::string path = "/tmp/zss_vsthost_test.nam";
+#endif
+    std::ofstream(path, std::ios::binary) << j;
+    return path;
+}
+
 template <class T> static bool finite(const std::vector<T>& v) { for (T s : v) if (!std::isfinite(double(s)) || std::fabs(double(s)) > 8) return false; return true; }
 template <class T> static double rms(const std::vector<T>& v, size_t from = 0) {
     double s = 0; for (size_t i = from; i < v.size(); ++i) s += double(v[i]) * double(v[i]); return std::sqrt(s / std::max<size_t>(1, v.size() - from));
@@ -160,7 +246,8 @@ int main(int argc, char** argv) {
     IComponent* comp = nullptr;
     CHECK(f->createInstance(procCid, IComponent_iid, (void**)&comp) == kResultOk && comp, "create processor");
     if (!comp) return 1;
-    comp->initialize(nullptr);
+    HostApp hostApp;
+    comp->initialize(&hostApp);
     IAudioProcessor* ap = nullptr;
     CHECK(comp->queryInterface(IAudioProcessor_iid, (void**)&ap) == kResultOk && ap, "IAudioProcessor");
     TUID ctrlFromComp{}; comp->getControllerClassId(ctrlFromComp);
@@ -262,10 +349,73 @@ int main(int argc, char** argv) {
         teardown(comp, ap);
     }
 
+    // NAM slot: load via message, latency, audible change, bypass alignment,
+    // state with model path, missing file, unload
+    {
+        IConnectionPoint* cp = nullptr;
+        CHECK(comp->queryInterface(IConnectionPoint_iid, (void**)&cp) == kResultOk && cp, "processor IConnectionPoint");
+        Sink sink; if (cp) cp->connect(&sink);
+        const std::string model = argc > 2 ? std::string(argv[2]) : writeTestNam();
+        if (cp) for (double rate : {48000.0, 44100.0}) {
+            setup(comp, ap, rate, kSample32, SpeakerArr::kMono);
+            const uint32 lat0 = ap->getLatencySamples();
+            Changes on; int32 idx;
+            on.addParameterData(zombi::NamOn, idx)->addPoint(0, 1.0, idx);
+            on.addParameterData(zombi::AmpOn, idx)->addPoint(0, 0.0, idx);
+            on.addParameterData(zombi::OutputLevel, idx)->addPoint(0, zombi::params()[zombi::OutputLevel].defNorm(), idx);  // earlier test muted it
+            Rig<float> r(ap, 1, 2); auto x = sine(rate, 147, 0.3, int(rate * 0.6));
+            auto dry = r.run(x, 256, &on);                                   // slot on but empty
+            sendLoad(cp, model);
+            const uint32 lat1 = ap->getLatencySamples();
+            CHECK(sink.ok == 1, "NAM load reported failure: %s %s", sink.name.c_str(), sink.detail.c_str());
+            CHECK(int64(lat1) == sink.latency, "reported latency %u vs message %lld", lat1, (long long)sink.latency);
+            auto wet = r.run(x, 256);
+            double diff = 0; for (size_t i = x.size() / 2; i < x.size(); ++i) diff = std::max(diff, double(std::fabs(wet[i] - dry[i])));
+            std::printf("nam %5.0f : '%s' (%s), latency %u -> %u smp, output change %.3f, rms %.1f dBFS\n", rate, sink.name.c_str(),
+                        sink.detail.c_str(), lat0, lat1, diff, 20 * std::log10(rms(wet, wet.size() / 2) + 1e-12));
+            CHECK(finite(wet) && diff > 1e-3, "model had no audible effect");
+            CHECK(rate == 48000.0 ? lat1 == lat0 : lat1 > lat0 && lat1 < lat0 + 80, "NAM latency %u at %.0f", lat1, rate);
+            // bypass stays sample-aligned with the new latency
+            Changes byp; byp.addParameterData(zombi::Bypass, idx)->addPoint(0, 1.0, idx);
+            auto b = r.run(x, 256, &byp);
+            double err = 0; for (size_t i = x.size() / 2; i < x.size(); ++i) err = std::max(err, double(std::fabs(b[i] - x[i - lat1])));
+            CHECK(err < 1e-5, "bypass with NAM misaligned (%.2e)", err);
+            Changes unb; unb.addParameterData(zombi::Bypass, idx)->addPoint(0, 0.0, idx);
+            r.run(x, 256, &unb);
+            // state carries the path; a fresh processor reloads it
+            Stream st; comp->getState(&st);
+            IComponent* c2 = nullptr; f->createInstance(procCid, IComponent_iid, (void**)&c2); c2->initialize(&hostApp);
+            IConnectionPoint* cp2 = nullptr; c2->queryInterface(IConnectionPoint_iid, (void**)&cp2);
+            Sink sink2; if (cp2) cp2->connect(&sink2);
+            st.seek(0, IBStream::kIBSeekSet, nullptr);
+            CHECK(c2->setState(&st) == kResultOk, "setState with NAM path");
+            CHECK(sink2.ok == 1 && sink2.path == model, "state did not reload the model (ok %lld, '%s')", (long long)sink2.ok, sink2.path.c_str());
+            Stream st2; c2->getState(&st2);
+            CHECK(st2.data == st.data, "NAM state round trip not identical");
+            if (cp2) { cp2->disconnect(&sink2); cp2->release(); }
+            c2->terminate(); c2->release();
+            // missing file keeps the current model playing
+            sendLoad(cp, model + ".missing");
+            CHECK(sink.ok == 1 && sink.path == model && sink.detail.rfind("LOAD FAILED", 0) == 0 && ap->getLatencySamples() == lat1,
+                  "missing file handling (ok %lld, '%s', '%s')", (long long)sink.ok, sink.path.c_str(), sink.detail.c_str());
+            auto still = r.run(x, 256);
+            double d2 = 0; for (size_t i = x.size() / 2; i < x.size(); ++i) d2 = std::max(d2, double(std::fabs(still[i] - wet[i])));
+            CHECK(d2 < 1e-3, "missing-file load disturbed the running model (%.2e)", d2);
+            // unload
+            sendLoad(cp, "");
+            r.run(x, 256);
+            CHECK(ap->getLatencySamples() == lat0 && sink.ok == 0, "unload");
+            Changes off; off.addParameterData(zombi::NamOn, idx)->addPoint(0, 0.0, idx); off.addParameterData(zombi::AmpOn, idx)->addPoint(0, 1.0, idx);
+            r.run(x, 256, &off);
+            teardown(comp, ap);
+        }
+        if (cp) { cp->disconnect(&sink); cp->release(); }
+    }
+
     // state: processor -> stream -> controller, and processor round trip
     IEditController* ec = nullptr;
     CHECK(f->createInstance(ctrlCid, IEditController_iid, (void**)&ec) == kResultOk && ec, "create controller");
-    ec->initialize(nullptr);
+    ec->initialize(&hostApp);
     {
         CHECK(ec->getParameterCount() == zombi::ParamCount, "param count %d", ec->getParameterCount());
         int automatable = 0, bypassFlag = 0;
@@ -293,7 +443,7 @@ int main(int argc, char** argv) {
         CHECK(std::fabs(ec->getParamNormalized(zombi::AmpGain) - 0.123) < 1e-6 && ec->getParamNormalized(zombi::DlOn) > 0.5, "controller did not receive state");
         teardown(comp, ap);
 
-        IComponent* comp2 = nullptr; f->createInstance(procCid, IComponent_iid, (void**)&comp2);
+        IComponent* comp2 = nullptr; f->createInstance(procCid, IComponent_iid, (void**)&comp2); comp2->initialize(&hostApp);
         s.seek(0, IBStream::kIBSeekSet, nullptr);
         CHECK(comp2->setState(&s) == kResultOk, "setState");
         Stream s2; comp2->getState(&s2);
