@@ -3,6 +3,13 @@ Third-party material in ZOMBI SS Multi-Effect 2.x
 Steinberg VST3 pluginterfaces (vendor/pluginterfaces) - MIT licence,
 see vendor/pluginterfaces/LICENSE.txt.
 
+Neural Amp Modeler: src/dsp/Nam.hpp is an independent implementation that
+reads the .nam file format and runs the WaveNet architecture. It contains no
+code from NeuralAmpModelerCore (MIT licence, Copyright (c) 2023 Steven
+Atkinson), which was used only as the reference its output was compared
+against during development. No .nam capture files are included: captures
+are the work of their authors and remain under their terms.
+
 Glyph bitmaps in src/ui/FontData.inc are rasterised from:
   Inter (Black, Bold, Black Italic)
     Copyright (c) 2016 The Inter Project Authors (https://github.com/rsms/inter)

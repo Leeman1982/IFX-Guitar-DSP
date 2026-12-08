@@ -19,6 +19,7 @@ enum ParamId : int {
     DlOn, DlTime, DlFeedback, DlMix,
     InputTrim, OutputLevel, Bypass,
     NamOn, NamInput, NamLevel, NamPost, NamLite,   // 2.1: neural model slot
+    TsClip,               // 2.1: Screamer clipping, 0 = symmetric (TS), 1 = asymmetric (SD)
     InputPeak,            // read-only meter sent from processor to editor (not saved)
     ParamCount,
     StateCount = InputPeak
@@ -101,6 +102,7 @@ inline const std::array<ParamDef, ParamCount>& params() {
         {"NAM Level",          "LEVEL",     "dB", Map::Linear, -24, 12, 0},
         {"NAM Position",       "POST",      "",   Map::Switch, 0, 1, 1},   // 0: before drive + amp, 1: after amp
         {"NAM Lite",           "LITE",      "",   Map::Switch, 0, 1, 0},   // smaller sub-model of A2 files
+        {"Screamer Clip",      "CLIP",      "",   Map::Switch, 0, 1, 0},   // 0: TS (symmetric), 1: SD (asymmetric)
         {"Input Peak",         "PEAK",      "",   Map::Linear, 0, 1, 0},
     }};
     return t;
@@ -109,6 +111,7 @@ inline const std::array<ParamDef, ParamCount>& params() {
 inline const char* switchText(int id, bool on) {
     if (id == NamPost) return on ? "Post-amp" : "Pre-amp";
     if (id == NamLite) return on ? "Lite" : "Full";
+    if (id == TsClip) return on ? "SD" : "TS";
     return on ? "On" : "Off";
 }
 

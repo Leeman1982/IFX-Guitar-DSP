@@ -259,6 +259,7 @@ private:
         // knobs (pedal-local coordinates; y down; pedals are centred on 0,0)
         addKnob(0, GateThresh, -28, -66, 14); addKnob(0, GateRelease, 28, -66, 14);
         addKnob(1, TsLevel, -30, -66, 14); addKnob(1, TsDrive, 30, -66, 14); addKnob(1, TsTone, 0, -30, 10);
+        ctls.push_back({TsClip, Kind::Toggle, 1, {-34, -4}, 11});
         const int ampK[6] = {AmpGain, AmpBass, AmpMid, AmpTreble, AmpPresence, AmpVolume};
         for (int i = 0; i < 6; ++i) addKnob(2, ampK[i], -97.5f + 39 * i, -52, 13);
         for (int i = 0; i < 11; ++i) ctls.push_back({Eq31 + i, Kind::Slider, 3, {-84.f + 16.6f * i + (i == 10 ? 4.f : 0.f), -36}, 7});
@@ -469,6 +470,10 @@ private:
         if (amp) paintAmpPanel(cv, T, P);
         if (idx == master()) paintMasterPanel(cv, T, P);
         if (idx == kNamPedal) paintNamPanel(cv, T, P);
+        if (idx == 1) {   // Screamer clip switch legends
+            cv.text(T, -34 - 7, -12, 5.8f, Bold, "TS", P.ink.withA(0.8f), 0.5f, 0.1f);
+            cv.text(T, -34 + 7, -12, 5.8f, Bold, "SD", P.ink.withA(0.8f), 0.5f, 0.1f);
+        }
         // markings around knobs
         for (const Ctl& k : ctls) {
             if (k.pedal != idx) continue;

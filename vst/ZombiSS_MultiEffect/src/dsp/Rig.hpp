@@ -77,10 +77,11 @@ struct Gate {
 
 // ---------------------------------------------------------------- screamer (TS808-style)
 struct Screamer {
-    OnePole hp720, lpFb, toneLp, dc; float drive = 0, toneMix = 0;
+    OnePole hp720, lpFb, toneLp, dc; float drive = 0, toneMix = 0; bool asym = false;
     Smooth level;
     void prepare(float fsO) { hp720.set(720.0f, fsO); toneLp.set(723.0f, fsO); dc.set(12.0f, fsO); level.setTime(20.0f, fsO); }
-    void set(float driveKnob, float toneKnob, float levelKnob, float fsO) {
+    void set(float driveKnob, float toneKnob, float levelKnob, bool asymClip, float fsO) {
+        asym = asymClip;
         const float d = driveKnob * driveKnob;                 // audio-taper 500k pot
         const float rf = 51e3f + 500e3f * d;
         drive = rf / 4.7e3f;
@@ -93,9 +94,12 @@ struct Screamer {
         const float u = v * (1.0f / 0.55f);
         return 0.55f * u / std::sqrt(std::sqrt(1.0f + u * u * u * u));
     }
+    // SD-style: one diode in one direction, two in series in the other (knee 2x on that side).
+    // Gives the even harmonics measured on SD-1 captures (H2 -18..-36 dBc) that the TS pair lacks.
+    static inline float diodesAsym(float v) { return v >= 0.0f ? diodes(v) : 2.0f * diodes(0.5f * v); }
     inline float tick(float x) {
         const float v = lpFb.lp(hp720.hp(x)) * drive;
-        const float y = x + diodes(v);
+        const float y = x + (asym ? diodesAsym(v) : diodes(v));
         const float lo = toneLp.lp(y);
         const float t = lo + (y - lo) * toneMix;
         return dc.hp(t) * level.next();
@@ -277,7 +281,7 @@ public:
         auto P = [&](int id) { return float(params()[id].toPlain(values[id])); };
         auto K = [&](int id) { return values[id]; };  // knob 0..1
         gate.set(P(GateThresh), P(GateRelease), fs);
-        ts.set(K(TsDrive), K(TsTone), K(TsLevel), fsO);
+        ts.set(K(TsDrive), K(TsTone), K(TsLevel), P(TsClip) > 0.5f, fsO);
         amp.set(K(AmpGain), K(AmpBass), K(AmpMid), K(AmpTreble), K(AmpPresence), K(AmpVolume));
         float db[10]; for (int i = 0; i < 10; ++i) db[i] = P(Eq31 + i);
         eq.set(db, P(EqLevel));

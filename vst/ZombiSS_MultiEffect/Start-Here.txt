@@ -1,4 +1,4 @@
-ZOMBI SS MULTI-EFFECT   |   Windows x64 VST3   |   2.0.0
+ZOMBI SS MULTI-EFFECT   |   Windows x64 VST3   |   2.1.0
 
 WHAT IT IS
 A complete pre-cab guitar rig: noise gate, overdrive, an amp-in-a-box
@@ -23,6 +23,15 @@ Manual install: copy the whole ZombiSS_MultiEffect.vst3 folder (keep the
 Contents folder inside it) to C:\Program Files\Common Files\VST3\.
 Uninstall: delete that folder.
 
+NEW IN 2.1
+- BRAIN JAR (top centre): a slot that plays Neural Amp Modeler captures
+  (.nam files). No captures are included -- load your own.
+- SCREAMING now has a TS / SD clip switch (SD = asymmetric clipping, as on
+  an SD-1 style pedal: adds even harmonics). Default stays TS.
+- Fixed: master BYPASS leaked the processed signal at about -100 dB.
+2.1 opens 2.0 sessions and presets unchanged (same plug-in IDs, new
+controls take their defaults).
+
 UPGRADING FROM 1.0
 2.0 installs over 1.0 (same file name) but is a different plug-in to your
 DAW (new IDs, new controls, new sound). Sessions saved with 1.0 will report
@@ -33,6 +42,23 @@ THE FLOOR
 Signal runs RIGHT TO LEFT, like a real pedalboard seen from the player:
   GRAVE GATE -> SCREAMING (overdrive) -> DEADHEAD 100 (amp) -> BUTCHER (EQ)
   -> DROWNED (chorus) -> CRYPT ECHO (delay) -> out
+BRAIN JAR (the NAM slot, top centre)
+  LOAD          pick a .nam file. EJECT removes it.
+  display       model name, gear and latency; red text = a problem
+                (a load that failed keeps the previous model playing)
+  INPUT/LEVEL   drive into the model / its output level (dB)
+  PRE / POST    where the model sits: PRE = before SCREAMING and the amp
+                (for pedal captures), POST = after the amp (for amp
+                captures: switch DEADHEAD off, or stack them)
+  FULL / LITE   for capture files that contain a smaller "Lite" model:
+                LITE uses much less CPU. Ignored for single-size files.
+  ON            footswitch
+  The model's file path is saved with the session; the file itself is not.
+  Move the file and the display shows MISSING -- load it again.
+  Supported: WaveNet captures (standard, lite, feather, nano and the newer
+  A2 / "slimmable" files). Not supported: LSTM captures and models that
+  use conditioning (FiLM) -- the display says so.
+
 The black ZOMBI SS brick (top right) holds INPUT trim, OUTPUT level, master
 BYPASS and a CLIP LED that lights when your DI input peaks above -1 dBFS.
 
@@ -56,9 +82,18 @@ EQ with a mild mid scoop. That is a late-80s thrash rhythm tone into a
 
 LATENCY
 About 0.1 ms (5 samples at 44.1/48 kHz, 4 at 96 kHz, 3 at 192 kHz),
-reported to the DAW. There is no internal sample-rate conversion and no
-look-ahead; run the project at any rate from 22.05 kHz to 384 kHz.
-Your audio interface buffer dominates real-world latency, not this plug-in.
+reported to the DAW. No look-ahead; run the project at any rate from
+22.05 kHz to 384 kHz. Your audio interface buffer dominates real-world
+latency, not this plug-in.
+With a NAM model loaded: almost all captures are made at 48 kHz. Run the
+project at 48 kHz and the slot adds NO latency. At other rates the slot
+resamples internally (flat to 18 kHz) and adds about 1.2 ms (54 samples
+at 44.1 kHz, 106 at 96 kHz); the DAW is told and compensates.
+
+CPU
+The rig alone: about 5% of one core. A full-size NAM capture adds about
+6% more on a modern desktop core (LITE: about 4%). Measured offline on a
+Linux build server; your machine will differ.
 
 ROUTING
 Mono or stereo input; only the LEFT input channel is used. Output is the
