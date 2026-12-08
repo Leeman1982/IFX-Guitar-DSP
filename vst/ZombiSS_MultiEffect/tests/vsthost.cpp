@@ -401,6 +401,33 @@ int main(int argc, char** argv) {
             auto still = r.run(x, 256);
             double d2 = 0; for (size_t i = x.size() / 2; i < x.size(); ++i) d2 = std::max(d2, double(std::fabs(still[i] - wet[i])));
             CHECK(d2 < 1e-3, "missing-file load disturbed the running model (%.2e)", d2);
+            // Position / Lite switched while running: swap happens under the transition mute,
+            // latency stays the same, no step larger than the signal itself produces
+            for (int which : {int(zombi::NamPost), int(zombi::NamLite)}) {
+                const double target = which == zombi::NamPost ? 0.0 : 1.0;
+                // Rig::run only passes changes to its first block: run the two halves separately
+                const std::vector<float> h1(x.begin(), x.begin() + x.size() / 2), h2(x.begin() + x.size() / 2, x.end());
+                Changes sw; sw.addParameterData(which, idx)->addPoint(0, target, idx);
+                auto y = r.run(h1, 256); { auto y2 = r.run(h2, 256, &sw); y.insert(y.end(), y2.begin(), y2.end()); }
+                double stepBefore = 0, stepAround = 0;
+                for (size_t i = x.size() / 4; i < x.size() / 2 - 64; ++i) stepBefore = std::max(stepBefore, double(std::fabs(y[i] - y[i - 1])));
+                for (size_t i = x.size() / 2 - 64; i < x.size() / 2 + 4096; ++i) stepAround = std::max(stepAround, double(std::fabs(y[i] - y[i - 1])));
+                CHECK(finite(y) && ap->getLatencySamples() == lat1, "NAM %s switch: latency %u", which == zombi::NamPost ? "position" : "lite", ap->getLatencySamples());
+                double stepAfter = 0;   // the new position can legitimately sound different: compare with its settled state too
+                for (size_t i = x.size() * 3 / 4; i < x.size(); ++i) stepAfter = std::max(stepAfter, double(std::fabs(y[i] - y[i - 1])));
+                CHECK(stepAround < 1.5 * std::max(stepBefore, stepAfter) + 1e-6, "NAM %s switch clicked (step %.3g vs %.3g before, %.3g after)", which == zombi::NamPost ? "position" : "lite", stepAround, stepBefore, stepAfter);
+                if (which == zombi::NamPost) {   // with the amp on, pre vs post must sound different
+                    Changes ampOn; ampOn.addParameterData(zombi::AmpOn, idx)->addPoint(0, 1.0, idx);
+                    r.run(x, 256, &ampOn); auto pre = r.run(x, 256);
+                    Changes toPost; toPost.addParameterData(zombi::NamPost, idx)->addPoint(0, 1.0, idx);
+                    r.run(x, 256, &toPost); auto post = r.run(x, 256);
+                    double dd = 0; for (size_t i = x.size() / 2; i < x.size(); ++i) dd = std::max(dd, double(std::fabs(pre[i] - post[i])));
+                    CHECK(finite(pre) && finite(post) && dd > 1e-3, "NAM position had no effect with the amp on (%.2e)", dd);
+                    Changes restore; restore.addParameterData(zombi::AmpOn, idx)->addPoint(0, 0.0, idx);
+                    r.run(x, 256, &restore); r.run(x, 256);
+                }
+            }
+            { Changes back; back.addParameterData(zombi::NamPost, idx)->addPoint(0, 1.0, idx); back.addParameterData(zombi::NamLite, idx)->addPoint(0, 0.0, idx); r.run(x, 256, &back); r.run(x, 256); }
             // unload
             sendLoad(cp, "");
             r.run(x, 256);

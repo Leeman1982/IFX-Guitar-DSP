@@ -1,26 +1,57 @@
-ZOMBI SS MULTI-EFFECT 2.0.0 -- VERIFICATION
+ZOMBI SS MULTI-EFFECT 2.1.0 -- VERIFICATION
 ===========================================
 Windows module SHA-256 (x86_64-win/ZombiSS_MultiEffect.vst3):
-86757f4ac222e56eb80f7ec49c0f194a0ba5e26c6da8e34898fc822915980e8a
+f611536addc88a40c49d7a9c04b6361125ec1aacf3a25c27eaf2c66fa392d470
 Built with x86_64-w64-mingw32 GCC 13 (posix threads), -O3, no fast-math, static runtime.
-Imports only GDI32, KERNEL32, msvcrt, USER32. Exports GetPluginFactory, InitDll, ExitDll.
+Imports only comdlg32 (file dialog), GDI32, KERNEL32, msvcrt, USER32.
+Exports GetPluginFactory, InitDll, ExitDll.
 
 WHAT WAS NOT TESTED
 - The Windows binary has NOT been run. Wine 9.0 in the build container aborts
-  during its own start-up (before loading any plug-in code), so the Win32
-  editor window, mouse handling and HiDPI scaling are untested at runtime.
-  The editor's drawing code is the same code as tools/ui_snapshot, which was
-  rendered and inspected on Linux. tests/vsthost.exe includes an editor
-  open/scale/close test: run it on Windows to cover this.
+  during its own start-up (it fails even on "cmd /c echo"), so the Win32
+  editor, the LOAD file dialog, mouse handling and HiDPI scaling are untested
+  at runtime. The editor's scene code is the same code as tools/ui_snapshot
+  and tests/ui_test, which ran on Linux. Run Test\vsthost.exe on Windows.
 - Not tested in any real DAW.
-- Sound was tuned on a synthetic DI and an approximate 4x12 IR, not on a
-  real guitar. Judge it with your own DI and IR.
+- Sound was tuned on a synthetic DI, not a real guitar.
+- NAM: only the 19 captures listed below were tested, plus a synthetic model.
 
-1) VST3 HOST TEST (tests/vsthost.cpp, native Linux build of the same sources)
+1) NAM SLOT (new in 2.1)
+- Output compared with NeuralAmpModelerCore (the reference implementation)
+  on 19 captures, Lite and Full sizes, plus the WaveNet A1 examples: equal to
+  about 1e-5 relative after warm-up. LSTM, FiLM-conditioned and
+  condition-DSP models are rejected with a message.
+  Captures: Boss SD-1 (9, A2 slimmable), Fender Twin Reverb (6),
+  Mesa Dual Rectifier (4). None of them is included.
+- Resampler (non-48k hosts): latency an integer number of samples,
+  passband error below -85 dB up to 18 kHz; band spectra inside the rig
+  within 0.01 dB of the raw model at 48 and 44.1 kHz, pre and post.
+- CPU, offline render incl. file I/O, one core of the build server:
+  rig alone ~4.4%, rig + Full A2 model ~10.6%, rig + Lite ~8.4%.
+- Host checks (below) were run with each of the 19 captures loaded:
+  all pass (latency reporting, bypass alignment, state round trip with
+  the model path, failed load keeps the playing model, unload, and
+  Position/Lite switched while running: no click, latency unchanged).
+
+2) SCREAMER SD MODE (new in 2.1)
+Fitted to the 9 SD-1 captures with the profiler's verify.py metrics
+(MR-STFT log-magnitude error, scaled ESR). The captures' knob settings are
+unknown, so Drive, Tone and input level were fitted per capture.
+                         TS voicing        SD mode (2.1)
+                         MR-STFT  ESR      MR-STFT  ESR
+  mean of 9 captures     4.28 dB  -9.8 dB  2.63 dB  -11.4 dB
+  worst capture          4.96 dB  -5.5 dB  3.03 dB   -7.9 dB
+All 9 improve on both metrics. TS mode output is unchanged from 2.0.
+The DEADHEAD amp was compared with the Twin and Mesa captures and NOT
+changed: best fits had ESR -1 to -2 dB with knobs pinned at their limits,
+and the two amps differ from DEADHEAD in opposite directions (different
+circuits, not a calibration error).
+
+3) VST3 HOST TEST (tests/vsthost.cpp, native Linux build of the same sources)
 factory: ZOMBI SS, 2 classes
   class 0: ZOMBI SS Multi-Effect    Audio Module Class
   class 1: ZOMBI SS Controller      Component Controller Class
-  subcategories 'Fx|Distortion|Amp Simulator|Delay', version 2.0.0, sdk VST 3.8.1
+  subcategories 'Fx|Distortion|Amp Simulator|Delay', version 2.1.0, sdk VST 3.8.1
  44100 Hz: latency 5 smp (0.113 ms), default-patch output -6.5 dBFS rms, tail 13230 smp
  48000 Hz: latency 5 smp (0.104 ms), default-patch output -6.5 dBFS rms, tail 14400 smp
  96000 Hz: latency 4 smp (0.042 ms), default-patch output -6.5 dBFS rms, tail 28800 smp
@@ -30,16 +61,18 @@ block    7: max deviation from 512-block run 0.00e+00
 block   33: max deviation from 512-block run 0.00e+00
 block 4096: max deviation from 512-block run 0.00e+00
 64-bit    : max deviation 0.00e+00
-bypass    : max |out - in(delayed 5)| = 2.56e-06
+bypass    : max |out - in(delayed 5)| = 1.49e-08
 meter     : input peak 0.500
 automation: peak before 0.098, after output->min 0.0048
 silence   : last 100 ms peak 0.00e+00 (-600 dBFS)
-params    : 38 total, 37 automatable, 1 bypass
-state     : 160 bytes
+nam 48000 : 'vsthost synthetic' (Test), latency 5 -> 5 smp, output change 1.057, rms -25.3 dBFS
+nam 44100 : 'vsthost synthetic' (Test - resampled 48k), latency 5 -> 59 smp, output change 1.022, rms -25.3 dBFS
+params    : 44 total, 43 automatable, 1 bypass
+state     : 184 bytes
 
 ALL HOST CHECKS PASSED
 
-2) DSP TESTS (tools/dsp_tests.py)
+4) DSP TESTS (tools/dsp_tests.py)
 [PASS] aliasing 44100 Hz gain 6.5: worst inharmonic energy -87.4 dB (v1 firmware: -32..-51, -0.4 dB at 6 kHz)
 [PASS] aliasing 44100 Hz gain 10: worst inharmonic energy -49.4 dB (v1 firmware: -32..-51, -0.4 dB at 6 kHz)
 [INFO] abuse case 6 kHz 0.3 V, gain 10 @ 44100: -38.6 dB
@@ -56,11 +89,17 @@ ALL HOST CHECKS PASSED
 [PASS] latency 192000 screamer+amp clean: onset 7 samples = 0.036 ms
 [PASS] gate floor: gate on -240.0 dBFS, gate off -37.1 dBFS
 [PASS] bypass: max diff vs input delayed 5 smp: 5.96e-08
-[PASS] cpu 44100: 7.51% of one core (incl. file I/O)
-[PASS] cpu 48000: 7.87% of one core (incl. file I/O)
-[PASS] cpu 96000: 9.35% of one core (incl. file I/O)
+[PASS] cpu 44100: 4.78% of one core (incl. file I/O)
+[PASS] cpu 48000: 5.29% of one core (incl. file I/O)
+[PASS] cpu 96000: 6.06% of one core (incl. file I/O)
 [PASS] stability: peak 2.86
+[PASS] screamer TS symmetric: H2 -169.5 dBc
+[PASS] screamer SD asymmetric: H2 -18.2 dBc, H3 -18.3 dBc
+[PASS] screamer SD roll-off: 8-16 kHz vs 0.5-2 kHz, SD minus TS: -14.4 dB
 FAILURES: 0
+
+5) EDITOR SCENE (tests/ui_test.cpp)
+ALL UI CHECKS PASSED
 
 Reference, 1.0 (firmware port) measured with the same aliasing method:
 inharmonic energy -32 to -51 dB, and -0.4 dB (aliases as loud as the note)

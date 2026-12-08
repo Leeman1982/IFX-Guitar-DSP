@@ -53,6 +53,9 @@ BRAIN JAR (the NAM slot, top centre)
   FULL / LITE   for capture files that contain a smaller "Lite" model:
                 LITE uses much less CPU. Ignored for single-size files.
   ON            footswitch
+  Loading, ejecting and the PRE/POST and FULL/LITE switches mute the
+  output for about 60 ms while the change happens (no clicks). Do it
+  between songs, not mid-riff.
   The model's file path is saved with the session; the file itself is not.
   Move the file and the display shows MISSING -- load it again.
   Supported: WaveNet captures (standard, lite, feather, nano and the newer

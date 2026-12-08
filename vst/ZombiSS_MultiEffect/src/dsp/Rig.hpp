@@ -275,7 +275,7 @@ public:
         for (Fade* f : {&fGate, &fTs, &fAmp, &fEq, &fCh, &fDl, &fNam}) f->prepare(fs);
         fTsO.prepare(fsO); fAmpO.prepare(fsO);
         inTrim.setTime(20.0f, fs); outLvl.setTime(20.0f, fs); byp.s.setTime(8.0f, fs);
-        namIn.setTime(20.0f, fs); namOut.setTime(20.0f, fs); trans.setTime(2.5f, fs); trans.snap(1.0f);
+        namIn.setTime(20.0f, fs); namOut.setTime(20.0f, fs); trans.setTime(2.5f, fs); trans.snap(1.0f); transHold = 0;
         namDly.allocate(2048);
         if (nam) nam->prepare(hostRate);
         if (namNext) namNext->prepare(hostRate);
@@ -339,6 +339,8 @@ public:
     // Mono in -> mono out, n <= kMaxBlock. Params must be applied by caller.
     void process(const float* in, float* out, int n) {
         // structural changes (model swap, position, size) happen under a ~10 ms mute
+        // After the switch the output stays muted for kTransHoldMs so the stages after the
+        // switch point (amp filters, DC blockers, a restarted model) settle before it fades in.
         const bool want = namSwapWaiting || wantPost != post || wantLite != lite;
         if (want) {
             trans.target = 0.0f;
@@ -346,8 +348,11 @@ public:
                 if (namSwapWaiting) { namRetired = nam; nam = namNext; namNext = nullptr; namSwapWaiting = false; namDly.reset(); namRunning = false; }
                 if (lite != wantLite && nam) namRunning = false;     // restart from the prewarmed state
                 post = wantPost; lite = wantLite;
-                trans.target = 1.0f;
+                transHold = int(kTransHoldMs * 0.001f * fs) + 1;
             }
+        } else if (transHold > 0) {
+            transHold -= n;
+            if (transHold <= 0) { transHold = 0; trans.target = 1.0f; }
         }
         float up[Oversampler::kMaxFactor], gainBuf[kMaxBlock], x[kMaxBlock], y[kMaxBlock], dryIn[kMaxBlock];
         const int F = os.factor;
@@ -412,6 +417,8 @@ private:
     nam::NamPackage* nam = nullptr;
     nam::NamPackage* namNext = nullptr;
     nam::NamPackage* namRetired = nullptr;
+    static constexpr float kTransHoldMs = 40.0f;
+    int transHold = 0;
     bool namSwapWaiting = false, namRunning = false, post = true, wantPost = true, lite = false, wantLite = false;
     DelayLine namDly;   // keeps the latency constant while the slot is switched off
 
