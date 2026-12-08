@@ -6,6 +6,7 @@
 #include "Oversampler.hpp"
 #include "../Params.hpp"
 #include <vector>
+#include <cstdlib>
 #include <array>
 #include <cstdint>
 
@@ -77,9 +78,21 @@ struct Gate {
 
 // ---------------------------------------------------------------- screamer (TS808-style)
 struct Screamer {
-    OnePole hp720, lpFb, toneLp, dc; float drive = 0, toneMix = 0; bool asym = false;
+    OnePole hp720, lpFb, toneLp, dc, sdLp1, sdLp2; float drive = 0, toneMix = 0; bool asym = false;
     Smooth level;
-    void prepare(float fsO) { hp720.set(720.0f, fsO); toneLp.set(723.0f, fsO); dc.set(12.0f, fsO); level.setTime(20.0f, fsO); }
+    // SD mode: extra 2-pole roll-off after the tone stage. Fitted to SD-1 captures, which have
+    // 2-8 dB less energy above 6 kHz than the TS voicing at its darkest tone setting.
+    static constexpr float kSdLpHz = 5000.0f;   // best single value over 9 SD-1 captures (4 kHz suits high drive, 6.5 kHz low drive)
+    static float sdLpHz() {
+#ifdef ZSS_FIT_ENV
+        if (const char* e = std::getenv("ZSS_SD_LP")) return float(std::atof(e));
+#endif
+        return kSdLpHz;
+    }
+    void prepare(float fsO) {
+        hp720.set(720.0f, fsO); toneLp.set(723.0f, fsO); dc.set(12.0f, fsO); level.setTime(20.0f, fsO);
+        sdLp1.set(sdLpHz(), fsO); sdLp2.set(sdLpHz(), fsO);
+    }
     void set(float driveKnob, float toneKnob, float levelKnob, bool asymClip, float fsO) {
         asym = asymClip;
         const float d = driveKnob * driveKnob;                 // audio-taper 500k pot
@@ -89,19 +102,22 @@ struct Screamer {
         toneMix = 0.15f + 1.25f * toneKnob * toneKnob;
         level.target = 1.7f * levelKnob * levelKnob;          // ~ +4.6 dB at full
     }
-    void reset() { hp720.reset(); lpFb.reset(); toneLp.reset(); dc.reset(); }
+    void reset() { hp720.reset(); lpFb.reset(); toneLp.reset(); dc.reset(); sdLp1.reset(); sdLp2.reset(); }
     static inline float diodes(float v) {                    // soft silicon pair, knee ~0.55 V
         const float u = v * (1.0f / 0.55f);
         return 0.55f * u / std::sqrt(std::sqrt(1.0f + u * u * u * u));
     }
     // SD-style: one diode in one direction, two in series in the other (knee 2x on that side).
     // Gives the even harmonics measured on SD-1 captures (H2 -18..-36 dBc) that the TS pair lacks.
-    static inline float diodesAsym(float v) { return v >= 0.0f ? diodes(v) : 2.0f * diodes(0.5f * v); }
+    // Polarity chosen by comparison with the captures: the opposite sign matched the spectrum
+    // but not the waveform (MR-STFT 3.8 vs 2.3 dB, ESR -11.4 vs -13.4 dB on Boost-I).
+    static inline float diodesAsym(float v) { return v <= 0.0f ? diodes(v) : 2.0f * diodes(0.5f * v); }
     inline float tick(float x) {
         const float v = lpFb.lp(hp720.hp(x)) * drive;
         const float y = x + (asym ? diodesAsym(v) : diodes(v));
         const float lo = toneLp.lp(y);
-        const float t = lo + (y - lo) * toneMix;
+        float t = lo + (y - lo) * toneMix;
+        if (asym) t = sdLp2.lp(sdLp1.lp(t)); else { sdLp1.s = sdLp2.s = t; }   // kept warm: no click when switching
         return dc.hp(t) * level.next();
     }
 };
