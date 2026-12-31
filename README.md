@@ -8,4 +8,6 @@
   and flash it over ST-LINK or USB DFU. See its README.
 - `tools/dsp_test/run.sh`: host tests for the ZombiSS delay, reverb and effect switching.
   Needs only gcc.
+- `tools/chorus_factory/`: filter design, tests and demo renderer for the F405 Chorus Factory pedal
+  (`firmware/STM32F405_WeAct/chorus_factory/`).
 - `tools/boost_factory/`: Boost Factory validation against ngspice.

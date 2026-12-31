@@ -704,6 +704,20 @@ gcc ... -DIFX_REVERB_HALF_RATE=1 -DIFX_DELAY_MAX_LINE_LENGTH=22000u -DIFX_MOVING
 
 ---
 
+## 7d. Chorus Factory (separate STM32F405 pedal)
+
+`firmware/STM32F405_WeAct/chorus_factory` is its own pedal, not part of the ZombiSS chain: twelve
+modelled chorus units, mono in, stereo out. Its README has the accuracy table and sources.
+
+- `chorus_factory.c`: engine (portable C). `cf_models.c`: one table entry per mode.
+- `cf_tables.c` is **generated**. Edit `tools/chorus_factory/design.py` and run it instead.
+- Tag every new number `[SCH]`, `[PUB]` or `[EST]` so estimates stay visible.
+- After any change run `tools/chorus_factory/test.py`, and `m4.py --max` for the CPU worst case.
+- Changing `cf_settings` in `settings.h` means changing `MAGIC` in `settings.c`.
+- `bsp/audio` is shared with `ifx_pedal`: rebuild both.
+
+---
+
 ## 8. I2S Audio Specifications
 
 ### Input (PCM1808 ADC)

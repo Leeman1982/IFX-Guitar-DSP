@@ -12,7 +12,8 @@ The DSP and UI code are **the same files** as the RP2350 build
 |--------|------------|
 | `blinky/` | Board smoke test. **Flash this first.** |
 | `ifx_pedal/` | The effects unit: Boost Factory, gate, overdrive, 10-band EQ, chorus, delay, plate reverb, OLED UI. |
-| `bsp/` | Startup (C), linker script, 168 MHz clock and PLLI2S, GPIO, syscalls, Arduino shim. |
+| `chorus_factory/` | **Chorus Factory**: twelve classic chorus units, stereo out. See its README. |
+| `bsp/` | Startup (C), linker script, 168 MHz clock and PLLI2S, GPIO, stereo I2S audio, syscalls, Arduino shim. |
 | `cmsis/` | ST + ARM register headers, vendored so a ZIP download builds offline (see `cmsis/README.md`). |
 
 ## Flash it (USB-C, no ST-Link needed)
