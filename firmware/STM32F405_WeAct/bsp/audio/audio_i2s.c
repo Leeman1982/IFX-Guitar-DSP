@@ -17,24 +17,27 @@ static volatile uint32_t s_late;
 
 uint32_t audio_late_blocks(void) { return s_late; }
 
+static inline uint32_t to_word(float x) {
+    if (x != x) x = 0.0f;                             /* NaN guard */
+    if (x > 1.0f) x = 1.0f; else if (x < -1.0f) x = -1.0f;
+    return (uint32_t)(int32_t)(x * 2147483392.0f);
+}
+
 static void process(int half) {
     const uint16_t *rx = &s_rx[half * HALF_HW];
     uint16_t *tx = &s_tx[half * HALF_HW];
-    float in[AUDIO_FRAMES], out[AUDIO_FRAMES];
+    float in[AUDIO_FRAMES], left[AUDIO_FRAMES], right[AUDIO_FRAMES];
     for (int i = 0; i < AUDIO_FRAMES; i++) {
         int32_t l = (int32_t)(((uint32_t)rx[i * 4] << 16) | rx[i * 4 + 1]);
         in[i] = (float)l * (1.0f / 2147483648.0f);
     }
-    s_cb(in, out, AUDIO_FRAMES);
+    s_cb(in, left, right, AUDIO_FRAMES);
     for (int i = 0; i < AUDIO_FRAMES; i++) {
-        float x = out[i];
-        if (x != x) x = 0.0f;                         /* NaN guard */
-        if (x > 1.0f) x = 1.0f; else if (x < -1.0f) x = -1.0f;
-        uint32_t o = (uint32_t)(int32_t)(x * 2147483392.0f);
-        tx[i * 4]     = (uint16_t)(o >> 16);
-        tx[i * 4 + 1] = (uint16_t)o;
-        tx[i * 4 + 2] = (uint16_t)(o >> 16);
-        tx[i * 4 + 3] = (uint16_t)o;
+        uint32_t l = to_word(left[i]), r = to_word(right[i]);
+        tx[i * 4]     = (uint16_t)(l >> 16);
+        tx[i * 4 + 1] = (uint16_t)l;
+        tx[i * 4 + 2] = (uint16_t)(r >> 16);
+        tx[i * 4 + 3] = (uint16_t)r;
     }
 }
 

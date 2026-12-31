@@ -44,7 +44,7 @@ static inline void load_avg(volatile uint8_t *avg, uint32_t cycles) {
     *avg = (uint8_t)((*avg * 15u + pct) / 16u);
 }
 
-static void audio_cb(const float *in, float *out, int n) {
+static void audio_cb(const float *in, float *left, float *right, int n) {
     static float smoothVol = 0.8f;
     float buf[AUDIO_FRAMES];
     for (int i = 0; i < n; i++) buf[i] = in[i];
@@ -60,7 +60,7 @@ static void audio_cb(const float *in, float *out, int n) {
         if      (smoothVol < target - 0.002f) smoothVol += 0.002f;
         else if (smoothVol > target + 0.002f) smoothVol -= 0.002f;
         else                                   smoothVol  = target;
-        out[i] = buf[i] * smoothVol;
+        left[i] = right[i] = buf[i] * smoothVol;
     }
     load_avg(&g_loadBoost, t1 - t0);
     load_avg(&g_loadRest, t2 - t1);

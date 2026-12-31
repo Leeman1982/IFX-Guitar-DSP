@@ -6,6 +6,7 @@
     "*.c",
     "*.cpp",
     "../bsp/*.c",
+    "../bsp/audio/*.c",
     "../bsp/arduino_shim/*.cpp",
     "../../ZombiSS_MultiEffect/*.c",
     "../../ZombiSS_MultiEffect/sh1106_oled.cpp",
@@ -17,6 +18,7 @@
   "include": [
     ".",
     "../bsp",
+    "../bsp/audio",
     "../bsp/arduino_shim",
     "../cmsis/Device",
     "../cmsis/Core",
