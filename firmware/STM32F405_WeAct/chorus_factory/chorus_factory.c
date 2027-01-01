@@ -27,12 +27,16 @@
 #define MAX_TICKS     10.0f      /* BBD clock ticks per sample, all lines together: the CPU
                                     budget.  Deep sweeps are made smaller to stay inside it */
 #define FADE_STEP     (1.0f / (0.008f * FS))
+#define SM_CTRL       0.0165316f /* 1 - exp(-CF_CTRL / (20 ms * FS)): knob smoothing */
 #define HISS_FS       1.6e-4f    /* ~0.2 mV of BBD noise against 1.5 V full scale       */
 
+/* fminf/fmaxf are library calls on the Cortex-M4 */
+static inline float minf(float a, float b) { return a < b ? a : b; }
+static inline float maxf(float a, float b) { return a > b ? a : b; }
 static inline float clampf(float x, float lo, float hi) { return x < lo ? lo : x > hi ? hi : x; }
 
 /* ---- selection -> tables (main loop) ------------------------------------- */
-static void fill(float g[][CF_TERMS], float decay[CF_TERMS], const cf_bbd_filter *f, bool output) {
+static void fill(float g[][2 * CF_TERMS], float decay[CF_TERMS], const cf_bbd_filter *f, bool output) {
     const double Ts = 1.0 / (double)FS;
     double s0 = f->r0;
     double rr[2] = { f->r1.re, f->r2.re }, ri[2] = { f->r1.im, f->r2.im };
@@ -50,12 +54,17 @@ static void fill(float g[][CF_TERMS], float decay[CF_TERMS], const cf_bbd_filter
         for (int k = 0; k < 2; k++) { rr[k] *= Ts; ri[k] *= Ts; }
     }
     for (int i = 0; i <= CF_GRID; i++) {
+        float v[CF_TERMS];
         double d = (double)i / CF_GRID, t = (output ? 1.0 - d : d) * Ts;
-        g[i][0] = (float)(s0 * exp((double)f->p0 * t));
+        v[0] = (float)(s0 * exp((double)f->p0 * t));
         for (int k = 0; k < 2; k++) {
             double e = 2.0 * exp(pr[k] * t), c = cos(pi[k] * t), s = sin(pi[k] * t);
-            g[i][1 + 2 * k] = (float)(e * (rr[k] * c - ri[k] * s));
-            g[i][2 + 2 * k] = (float)(e * (rr[k] * s + ri[k] * c));
+            v[1 + 2 * k] = (float)(e * (rr[k] * c - ri[k] * s));
+            v[2 + 2 * k] = (float)(e * (rr[k] * s + ri[k] * c));
+        }
+        for (int k = 0; k < CF_TERMS; k++) {
+            if (i > 0) g[i - 1][2 * k + 1] = v[k] - g[i - 1][2 * k];
+            if (i < CF_GRID) g[i][2 * k] = v[k];
         }
     }
     decay[0] = (float)exp((double)f->p0 * Ts);
@@ -116,16 +125,19 @@ static float rate_hz(const cf_mode *m, float k) {
 float CF_RateHz(uint8_t unit, uint8_t mode, float knob) { return rate_hz(&CF_UNITS[unit].mode[mode], knob); }
 
 /* ---- audio side ----------------------------------------------------------- */
-static inline float biquad(const cf_biquad *c, cf_bqs *s, float x) {
-    float y = c->b0 * x + s->z1;
-    s->z1 = c->b1 * x - c->a1 * y + s->z2;
-    s->z2 = c->b2 * x - c->a2 * y;
-    return y;
-}
 static void eq_run(uint8_t id, cf_bqs *s, float *x, int n) {
     const cf_eq_def *e = &CF_EQS[id];
-    for (int k = 0; k < e->n; k++)
-        for (int i = 0; i < n; i++) x[i] = biquad(&e->s[k], &s[k], x[i]);
+    for (int k = 0; k < e->n; k++) {
+        const float b0 = e->s[k].b0, b1 = e->s[k].b1, b2 = e->s[k].b2, a1 = e->s[k].a1, a2 = e->s[k].a2;
+        float z1 = s[k].z1, z2 = s[k].z2;
+        for (int i = 0; i < n; i++) {
+            const float in = x[i], y = b0 * in + z1;
+            z1 = b1 * in - a1 * y + z2;
+            z2 = b2 * in - a2 * y;
+            x[i] = y;
+        }
+        s[k].z1 = z1; s[k].z2 = z2;
+    }
 }
 
 /* phase in cycles, any value >= 0 -> [-1, 1] */
@@ -165,11 +177,11 @@ static void line_run(const cf_config *c, cf_line *L, const float (*xs)[CF_TERMS]
             float g = t * CF_GRID;
             int gi = (int)g;
             float f = g - (float)gi;
-            const float *p = c->gin[gi], *q = p + CF_TERMS;
+            const float *p = c->gin[gi];
             /* real part of state * table; imaginary products enter with a minus */
-            float v = x[0] * (p[0] + f * (q[0] - p[0]))
-                    + x[1] * (p[1] + f * (q[1] - p[1])) - x[2] * (p[2] + f * (q[2] - p[2]))
-                    + x[3] * (p[3] + f * (q[3] - p[3])) - x[4] * (p[4] + f * (q[4] - p[4]));
+            float v = x[0] * (p[0] + f * p[1])
+                    + x[1] * (p[2] + f * p[3]) - x[2] * (p[4] + f * p[5])
+                    + x[3] * (p[6] + f * p[7]) - x[4] * (p[8] + f * p[9]);
             if (noise > 0.0f) {
                 *rng = *rng * 1664525u + 1013904223u;
                 v += noise * (float)(int32_t)*rng;
@@ -179,12 +191,12 @@ static void line_run(const cf_config *c, cf_line *L, const float (*xs)[CF_TERMS]
             if (++pos >= len) pos = 0;
             float dv = o - last;
             last = o;
-            p = c->gout[gi]; q = p + CF_TERMS;
-            y0 += dv * (p[0] + f * (q[0] - p[0]));
-            y1 += dv * (p[1] + f * (q[1] - p[1]));
-            y2 += dv * (p[2] + f * (q[2] - p[2]));
-            y3 += dv * (p[3] + f * (q[3] - p[3]));
-            y4 += dv * (p[4] + f * (q[4] - p[4]));
+            p = c->gout[gi];
+            y0 += dv * (p[0] + f * p[1]);
+            y1 += dv * (p[2] + f * p[3]);
+            y2 += dv * (p[4] + f * p[5]);
+            y3 += dv * (p[6] + f * p[7]);
+            y4 += dv * (p[8] + f * p[9]);
             t += per;
         }
         t -= 1.0f;
@@ -202,8 +214,8 @@ static void periods(const cf_config *c, const cf_state *s, const float *k, float
     const float minPer = (float)c->u->lines / MAX_TICKS, floorMs = minPer / toPeriod;
     const float a = 1.0f / m->dHi, b = 1.0f / m->dLo;       /* 1/ms is proportional to the clock */
     float depth = m->depthPot ? k[CF_DEPTH] : 2.0f * k[CF_DEPTH];
-    if (m->law == CF_LAW_CLOCK) depth = fminf(depth, fminf(1.0f / floorMs - 0.5f * (a + b), 0.45f * (a + b)) / (0.5f * (b - a)));
-    else depth = fminf(depth, (0.5f * (m->dLo + m->dHi) - floorMs) / (0.5f * (m->dHi - m->dLo)));
+    if (m->law == CF_LAW_CLOCK) depth = minf(depth, minf(1.0f / floorMs - 0.5f * (a + b), 0.45f * (a + b)) / (0.5f * (b - a)));
+    else depth = minf(depth, (0.5f * (m->dLo + m->dHi) - floorMs) / (0.5f * (m->dHi - m->dLo)));
     for (int i = 0; i < c->u->lines; i++) {
         int o = i >> 1;
         if (m->slowHz2 <= 0.0f) o = 0;
@@ -244,7 +256,8 @@ static void step(ChorusFactory *cf, const cf_config *c, const float *in, float *
     float d[CF_CTRL], x[CF_CTRL], w[CF_MAX_LINES][CF_CTRL], xs[CF_CTRL][CF_TERMS];
 
     /* LFOs; everything a rate knob touches scales together */
-    const float dt = (float)n / FS, hz = rate_hz(m, cf->k[CF_RATE]), trim = hz / m->rateLo;
+    if (!s->primed || s->rateKnob != cf->k[CF_RATE]) { s->rateKnob = cf->k[CF_RATE]; s->rateHz = rate_hz(m, s->rateKnob); }
+    const float dt = (float)n / FS, hz = s->rateHz, trim = hz / m->rateLo;
     s->slow[0] += dt * hz;                s->slow[1] += dt * m->slowHz2 * trim;
     s->fast[0] += dt * m->fastHz * trim;  s->fast[1] += dt * m->fastHz2 * trim;
     for (int i = 0; i < 2; i++) { s->slow[i] -= (float)(int)s->slow[i]; s->fast[i] -= (float)(int)s->fast[i]; }
@@ -269,7 +282,7 @@ static void step(ChorusFactory *cf, const cf_config *c, const float *in, float *
     float target[CF_MAX_LINES], dPer[CF_MAX_LINES];
     periods(c, s, cf->k, target);
     for (int l = 0; l < u->lines; l++) {
-        if (!s->primed) { s->line[l].period = target[l]; s->line[l].env = s->compEnv = COMP_FLOOR; }
+        if (!s->primed) { s->line[l].period = target[l]; s->line[l].env = s->compEnv = COMP_REF; }   /* unity gain: starting at full gain gave a loud burst */
         dPer[l] = (target[l] - s->line[l].period) / (float)n;
     }
     s->primed = true;
@@ -277,7 +290,7 @@ static void step(ChorusFactory *cf, const cf_config *c, const float *in, float *
     const float noise = cf->hiss * HISS_FS * (1.0f / 2147483648.0f) * 1.732f;
     /* NE570 level detector: 10 k into 0.22 uF = 2.2 ms */
     const float envK = 1.0f / (0.0022f * FS);
-    const float fb = fminf(m->feedback * eff, 0.9f);
+    const float fb = minf(m->feedback * eff, 0.9f);
     const int hop = m->feedback > 0.0f ? 1 : n;         /* feedback needs sample steps */
     for (int at = 0; at < n; at += hop) {
         float x0 = s->x[0], x1 = s->x[1], x2 = s->x[2], x3 = s->x[3], x4 = s->x[4];
@@ -286,7 +299,7 @@ static void step(ChorusFactory *cf, const cf_config *c, const float *in, float *
             float v = x[i] + fb * s->fbk;
             if (u->compander) {
                 v *= COMP_REF / s->compEnv;
-                s->compEnv = fmaxf(s->compEnv + envK * (fabsf(v) - s->compEnv), COMP_FLOOR);
+                s->compEnv = maxf(s->compEnv + envK * (fabsf(v) - s->compEnv), COMP_FLOOR);
             }
             const float *k = c->xDecay;
             float a = x1 * k[1] - x2 * k[2] + v, b = x1 * k[2] + x2 * k[1];
@@ -302,7 +315,7 @@ static void step(ChorusFactory *cf, const cf_config *c, const float *in, float *
             if (u->compander)
                 for (int i = at; i < at + hop; i++) {
                     float v = w[l][i];
-                    ln->env = fmaxf(ln->env + envK * (fabsf(v) - ln->env), COMP_FLOOR);
+                    ln->env = maxf(ln->env + envK * (fabsf(v) - ln->env), COMP_FLOOR);
                     w[l][i] = v * ln->env * (1.0f / COMP_REF);
                 }
         }
@@ -345,8 +358,11 @@ void CF_Process(ChorusFactory *cf, const float *in, float *left, float *right, i
         float L[CF_CTRL], R[CF_CTRL];
 
         /* knob smoothing, ~20 ms */
-        const float sm = 1.0f - expf(-(float)b / (0.02f * FS));
-        for (int i = 0; i < CF_KNOBS; i++) cf->k[i] += sm * (cf->knob[i] - cf->k[i]);
+        const float sm = b == CF_CTRL ? SM_CTRL : 1.0f - expf(-(float)b / (0.02f * FS));
+        for (int i = 0; i < CF_KNOBS; i++) {
+            const float e = cf->knob[i] - cf->k[i];
+            cf->k[i] = fabsf(e) < 1e-5f ? cf->knob[i] : cf->k[i] + sm * e;
+        }
         const float lvl0 = cf->lvl;
         cf->lvl += sm * (cf->level - cf->lvl);
         const float dl = (cf->lvl - lvl0) / (float)b;
@@ -364,7 +380,7 @@ void CF_Process(ChorusFactory *cf, const float *in, float *left, float *right, i
         for (int i = 0; i < b; i++) {
             const float g = (lvl0 + dl * (float)i) * trim, dry = in[i] * OUT_UNITY;
             if (run) {
-                f = goal > f ? fminf(f + FADE_STEP, goal) : fmaxf(f - FADE_STEP, goal);
+                f = goal > f ? minf(f + FADE_STEP, goal) : maxf(f - FADE_STEP, goal);
                 float mono = ms > 0.0f ? ms * (L[i] + R[i]) : L[i];
                 float l = (1.0f - mm) * L[i] + mm * mono, r = (1.0f - mm) * R[i] + mm * mono;
                 left[i]  = dry + f * (g * l - dry);

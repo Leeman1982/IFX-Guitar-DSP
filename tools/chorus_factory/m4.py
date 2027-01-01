@@ -33,13 +33,21 @@ def cyc(op, args):
     return 1
 
 DEPTH = "-1.0f"            # -1: each mode's default depth
+SYM = {}
+PROFILE = None             # set to {} to collect cycles per sample by code address
 def one(u):
+    return (u, *measure([HERE + "/m4_bench.c", SRC + "/chorus_factory.c", SRC + "/cf_models.c", SRC + "/cf_tables.c"],
+                        ["-I", SRC, f"-DCF_UNIT={u}", f"-DDEPTH={DEPTH}"]))
+
+def measure(sources, flags):
+    """Builds and runs a bench with mark_begin/mark_end around two blocks of 64 samples per test case.
+    Returns {case: (cycles, instructions, icount instructions) per sample} and the audio it wrote."""
     d = tempfile.mkdtemp(); elf, out, ld = d + "/m4.elf", d + "/out.bin", d + "/m4.ld"
     script = open(W + "/bsp/stm32f405_flash.ld").read()      # QEMU always boots from the start of flash
     assert "ORIGIN = 0x08010000" in script; open(ld, "w").write(script.replace("ORIGIN = 0x08010000", "ORIGIN = 0x08000000"))
     subprocess.check_call([GCC, "-mcpu=cortex-m4", "-mthumb", "-mfpu=fpv4-sp-d16", "-mfloat-abi=hard", "-O2", "-ffunction-sections",
-        "-DSTM32F405xx", f"-DCF_UNIT={u}", f"-DDEPTH={DEPTH}", f'-DUNIT_FILE="{out}"', "-I", SRC, "-I", W + "/bsp", "-I", W + "/cmsis/Device", "-I", W + "/cmsis/Core",
-        HERE + "/m4_bench.c", SRC + "/chorus_factory.c", SRC + "/cf_models.c", SRC + "/cf_tables.c", W + "/bsp/startup.c", W + "/bsp/syscalls.c",
+        "-DSTM32F405xx", *flags, f'-DUNIT_FILE="{out}"', "-I", W + "/bsp", "-I", W + "/cmsis/Device", "-I", W + "/cmsis/Core",
+        *sources, W + "/bsp/startup.c", W + "/bsp/syscalls.c",
         "-T", ld, "--specs=nosys.specs", "--specs=nano.specs", "-Wl,--gc-sections", "-Wl,--no-warn-rwx-segments", "-lm", "-o", elf])
     dis = subprocess.check_output([re.sub(r"gcc(\.exe)?$", r"objdump\1", GCC),
                                    "-d", "--no-show-raw-insn", elf], text=True)
@@ -63,6 +71,7 @@ def one(u):
             elif on:
                 if a not in cost_of:
                     l = [ins[i] for i in range(a, a + tb[a], 2) if i in ins]; cost_of[a] = (sum(l), len(l))
+                if PROFILE is not None: PROFILE[a] = PROFILE.get(a, 0) + cost_of[a][0] / 128
                 c, k = cost_of[a]; total[seq // 2] = total.get(seq // 2, 0) + c; count[seq // 2] = count.get(seq // 2, 0) + k
         elif ln.startswith("0x"): cur = int(ln.split(":")[0], 16); tb[cur] = 0; cost_of.pop(cur, None)
         elif ln.startswith("OBJD-T:"): tb[cur] += len(ln.split()[1]) // 2          # code bytes in this block
@@ -72,7 +81,8 @@ def one(u):
     t = subprocess.run(["qemu-system-arm", "-M", "olimex-stm32-h405", "-display", "none", "-kernel", elf, "-semihosting-config",
         "enable=on,target=native", "-icount", "shift=0"], capture_output=True, text=True, timeout=60)
     ic = [int(x, 16) / 0.168 / 64 for x in (t.stdout + t.stderr).split()]
-    return u, {m: (total[m] / 128, count[m] / 128, ic[m]) for m in total}, audio
+    if PROFILE is not None: SYM.update(sym)
+    return {m: (total[m] / 128, count[m] / 128, ic[m]) for m in total}, audio
 
 if __name__ == "__main__":
     if "--max" in sys.argv: DEPTH = "1.0f"

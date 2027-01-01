@@ -12,4 +12,6 @@
   Needs only gcc.
 - `tools/chorus_factory/`: filter design, tests and demo renderer for the F405 Chorus Factory pedal
   (`firmware/STM32F405_WeAct/chorus_factory/`).
+- `tools/clean_factory/`: tests, CPU check and demo renderer for the F405 80s Clean Factory pedal
+  (`firmware/STM32F405_WeAct/clean_factory/`).
 - `tools/boost_factory/`: Boost Factory validation against ngspice.

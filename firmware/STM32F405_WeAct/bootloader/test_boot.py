@@ -37,7 +37,7 @@ def drag(b, uf2_bytes):
 b = Board(); b.dfu(boot); r = boot_up(b, limit=6_000_000)
 check(r == "timeout" and usb_on(b), "new board, bootloader only: goes straight to the USB drive")
 
-apps = {"blinky": "f405_blinky", "ifx_pedal": "zombiss_f405", "chorus_factory": "chorus_factory"}
+apps = {"blinky": "f405_blinky", "ifx_pedal": "zombiss_f405", "chorus_factory": "chorus_factory", "clean_factory": "clean_factory"}
 saved = bytes(range(256)) * 4
 for d, n in apps.items():
     base = f"{HERE}/../{d}/build/pedalflash/default/{n}"; sym = nm(base + ".elf"); raw = open(base + ".bin", "rb").read()
@@ -58,14 +58,14 @@ for d, n in apps.items():
     b.start(); b.run([TICK], limit=2_000_000); armed = struct.unpack("<I", b.ram[0xFFFC:0x10000])[0] == 0xF01669EF
     r = boot_up(b, limit=6_000_000); check(armed and r == "timeout" and usb_on(b), f"{d}: double tap on NR opens the USB drive")
     # KEY or footswitch held at power-on
-    for pin, nm_ in (((2, 13), "KEY"),) + ((((2, 3), "footswitch"),) if d == "chorus_factory" else ()):
+    for pin, nm_ in (((2, 13), "KEY"),) + ((((2, 3), "footswitch"),) if "factory" in d else ()):
         b.ram = bytes(0x20000); b.pins = {pin: 0}; r = boot_up(b, ms); r2 = boot_up(b, ms, limit=6_000_000); b.pins = {}
         check(r == "reset" and r2 == "timeout" and usb_on(b), f"{d}: {nm_} held at power-on opens the USB drive")
 
 # wrong file: same chip family, linked over the bootloader
 blk = b"".join(struct.pack("<8I", 0x0A324655, 0x9E5D5157, 0x2000, 0x08000000 + i * 256, 256, i, 40, 0x57755A57) + b"\0" * 476 + struct.pack("<I", 0x0AB16F30) for i in range(40))
 _, intact = drag(b, blk); check(intact, "a UF2 for another STM32F4 board cannot damage the bootloader")
-# first install: bootloader and app in one DFU image
-b = Board(); b.dfu(open(f"{HERE}/../chorus_factory/build/pedalflash/default/chorus_factory-full.bin", "rb").read())
+# first install: bootloader and app in one DFU image (the last app of the loop above)
+b = Board(); b.dfu(open(base + "-full.bin", "rb").read())
 r = boot_up(b, ms, [sym["main"]]); check(r == sym["main"] & ~1, "first install over DFU (bootloader + firmware): starts")
 print(f"{fails} failure(s)"); sys.exit(fails)

@@ -7,13 +7,14 @@
 | File | What it is |
 |------|------------|
 | `blinky-test.uf2` | LED test: 1 Hz blink. Try this first. |
+| `80s-clean-factory.uf2` | 80s Clean Factory: compressor, chorus, delay, reverb, stereo out |
 | `chorus-factory.uf2` | Chorus Factory: twelve chorus units, stereo out |
 | `zombiss-multi-effect.uf2` | the ZombiSS effects chain |
 
-No drivers, no Python. Settings saved in the Chorus Factory are kept.
+No drivers, no Python. Saved settings are kept.
 
-Other ways to get the drive: hold **KEY** while powering on or resetting (on the Chorus Factory,
-the footswitch works too).
+Other ways to get the drive: hold **KEY** while powering on or resetting (on the Chorus and
+Clean Factory, the footswitch works too).
 
 ## Once per board: install the drive
 The chip's built-in loader cannot show a drive, so the board needs this one time:

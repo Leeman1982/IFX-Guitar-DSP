@@ -31,8 +31,9 @@ enum { CF_RATE, CF_DEPTH, CF_EFFECT, CF_KNOBS };
 typedef struct {                       /* everything that depends on the selection  */
     const cf_unit *u;
     const cf_mode *m;
-    float gin[CF_GRID + 1][CF_TERMS];  /* input filter, d samples after a sample    */
-    float gout[CF_GRID + 1][CF_TERMS]; /* output filter, 1-d samples after a tick   */
+    float gin[CF_GRID][2 * CF_TERMS];  /* input filter, d samples after a sample    */
+    float gout[CF_GRID][2 * CF_TERMS]; /* output filter, 1-d samples after a tick;
+                                        * each term: value, step to the next row  */
     float xDecay[CF_TERMS], yDecay[CF_TERMS];
 } cf_config;
 
@@ -52,6 +53,7 @@ typedef struct {
     cf_bqs eqAll[2], eqPre[2], eqDe[4][2], own[2][2], cross[2][2], dry[2];
     float slow[2], fast[2];            /* LFO phases, cycles (lines 1-2, 3-4)       */
     float ap[4][2], apA[4], lamp;      /* Uni-Vibe                                  */
+    float rateKnob, rateHz;            /* rate_hz() of the last knob position       */
     bool  primed;
 } cf_state;
 

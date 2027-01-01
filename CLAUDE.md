@@ -719,7 +719,25 @@ modelled chorus units, mono in, stereo out. Its README has the accuracy table an
 - Tag every new number `[SCH]`, `[PUB]` or `[EST]` so estimates stay visible.
 - After any change run `tools/chorus_factory/test.py`, and `m4.py --max` for the CPU worst case.
 - Changing `cf_settings` in `settings.h` means changing `MAGIC` in `settings.c`.
-- `bsp/audio` is shared with `ifx_pedal`: rebuild both.
+- `bsp/` is shared by every F405 firmware, and this engine also by `clean_factory`: rebuild and test all.
+
+---
+
+## 7e. 80s Clean Factory (separate STM32F405 pedal)
+
+`firmware/STM32F405_WeAct/clean_factory`: compressor > chorus > delay > reverb, mono in, stereo out.
+
+- `clean_factory.c`: chain, parameters, factory presets. `cl_comp.c`, `cl_echo.c`, `cl_verb.c`: the
+  sections. The chorus is the Chorus Factory engine, compiled from its folder.
+- Delay and reverb run at fs/2. The delay line (58 KB) and reverb (46 KB) sit in DMA SRAM, which is
+  81 % full; everything else is in CCM.
+- The time effects are fed from the chorus's mono fold-down (`monoSum`), never from L + R: on some
+  units that cancels the chorus.
+- After any change run `tools/clean_factory/test.py`, `cpu.py` (limit 80 %) and, after
+  `drag_and_drop/update.py`, `ui_test.py`.
+- Changing the parameter list, a type's number or `cl_settings` means changing `SET_MAGIC` in `settings.h`.
+- `bsp/flash_log.c` stores settings for all pedals; test it with `tools/flash_log_test/run.sh`.
+- On the M4, avoid `fminf`/`fmaxf` in audio code: they are library calls.
 
 ---
 

@@ -40,6 +40,7 @@ class Board:
         a, io = addr & ~3, self.io; v = io.get(a, 0)
         if a == 0x40023800: v = v & ~0x0A020002 | (v & 0x05010001) << 1      # RCC_CR: every oscillator is ready at once
         elif a == 0x40023808: v = v & ~12 | (v & 3) << 2                     # clock switch follows at once
+        elif a == 0x40005414: v = 0x87                                       # I2C1: the display acknowledges everything
         elif a == 0x40007004: v = 0xC000
         elif a == 0x40023C0C: v = 0                                          # flash never busy
         elif a == 0x50000010: v = 0x80000000                                 # USB core: idle, no reset pending

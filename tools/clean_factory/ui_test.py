@@ -1,0 +1,44 @@
+#!/usr/bin/env python3
+"""Runs the built 80s Clean Factory firmware on the virtual board and works its controls.
+  python3 ui_test.py [screens.png]     needs: pip install unicorn pillow, arm-none-eabi-nm on PATH,
+                                       and a build (drag_and_drop/update.py)"""
+import os, struct, subprocess, sys
+HERE = os.path.dirname(os.path.abspath(__file__)); W = HERE + "/../../firmware/STM32F405_WeAct"; sys.path.insert(0, W + "/bootloader")
+from virtual_board import *
+base = W + "/clean_factory/build/pedalflash/default/clean_factory"; fails = 0
+sym = {l.split()[2]: int(l.split()[0], 16) for l in subprocess.check_output(["arm-none-eabi-nm", base + ".elf"], text=True).splitlines() if len(l.split()) == 3}
+S = lambda n: next(v for k, v in sym.items() if k.lstrip("_ZL0123456789") == n.lstrip("_") or k == n)
+MS, DET, SET, OLED = sym["s_ms"], S("s_detents"), S("g_set"), S("g_oled")
+KEY, PUSH, FOOT, TAP = (2, 13), (2, 2), (2, 3), (2, 4); P = 22; shots = []
+def check(ok, what, info=""):
+    global fails; fails += not ok; print(f"{'PASS' if ok else 'FAIL'}  {what:58} {info}")
+b = Board(); b.dfu(open(W + "/bootloader/bootloader.bin", "rb").read()); b.dfu(open(base + ".bin", "rb").read(), 0x08010000)
+def wait(ms): t = b.r32(MS) + ms;  [b.run([MS], limit=20_000) for _ in iter(lambda: b.r32(MS) < t, False)]
+def boot(): b.start(); r = b.run([MS], [sym["main"] & ~1]); assert r == sym["main"] & ~1, r; wait(600)      # the display needs time to start
+def press(pin, ms=60): b.pins = {pin: 0}; wait(ms); b.pins = {}; wait(60)
+def turn(n): b._w32(DET, b.r32(DET) + n); wait(40)
+def state(): d = bytes(b.u.mem_read(SET, 8 + 8 * P * 2)); v = struct.unpack(f"<{4 + 8 * P}H", d); return dict(preset=v[0], mono=v[1], level=v[2], p=[v[4 + i * P:4 + (i + 1) * P] for i in range(8)])
+def shot(name): wait(30); shots.append((name, bytes(b.u.mem_read(OLED + 1, 128 * 8))))
+def cur(): s = state(); return s["p"][s["preset"]]
+from cllib import P as ID
+# start at the application, as the bootloader does
+app = struct.unpack("<II", b.flash[0x10000:0x10008]); real_start = b.start
+def start(): real_start(); b.u.reg_write(UC_ARM_REG_MSP, app[0]); b.u.reg_write(UC_ARM_REG_SP, app[0]); b.pc = app[1] | 1
+b.start = start; b.ram = bytes(0x20000)
+boot(); s = state(); check(s["preset"] == 0 and s["level"] == 40, "empty flash: starts with preset 1 at 0 dB"); shot("main")
+press(KEY); check(state()["preset"] == 1, "KEY: next preset"); press(KEY, 700); byp = b.u.mem_read(S("g_bypass"), 1)[0]; shot("bypassed"); press(FOOT); check(byp == 1 and b.u.mem_read(S("g_bypass"), 1)[0] == 0, "KEY held: bypass; footswitch: back on")
+press(FOOT, 700); check(state()["preset"] == 2, "footswitch held: next preset"); shot("preset 3")
+turn(2); press(PUSH); shot("chorus page"); turn(0); press(PUSH); turn(1); shot("editing type"); p = cur(); check(p[ID["CHO_TYPE"]] == 1 and p[ID["CHO_RATE"]] == 100, "encoder: edits the chorus type, stock knobs loaded"); press(PUSH); press(PUSH, 700); check(cur()[ID["CHO_ON"]] == 1, "push held: section on")
+turn(9); press(PUSH); turn(1); press(PUSH); turn(1); press(PUSH); ms0 = cur()[ID["DLY_MS"]]; turn(3); check(cur()[ID["DLY_MS"]] == ms0 + 15, "delay time edited", f"{ms0} -> {cur()[ID['DLY_MS']]} ms"); press(PUSH); shot("delay page")
+def taps(n, gap):
+    for _ in range(n): t = b.r32(MS); b.pins = {TAP: 0}; wait(60); b.pins = {}; wait(gap - (b.r32(MS) - t))
+taps(4, 500); d = cur()[ID["DLY_MS"]]; check(abs(d - 375) < 6, "tap tempo: 120 bpm, dotted eighth", f"{d} ms, want 375")
+turn(1); press(PUSH); turn(1); d = cur()[ID["DLY_MS"]]; press(PUSH); check(abs(d - 250) < 5, "change the note: 1/8 at the same tempo", f"{d} ms, want 250")
+before = state(); wait(3600); boot(); check(state() == before, "settings survive a power cycle"); turn(4); press(PUSH); shot("reverb page"); turn(5); press(PUSH); turn(1); press(PUSH); turn(1); press(PUSH); turn(-3); check(state()["level"] == 37, "output level"); press(PUSH); shot("output page")
+if len(sys.argv) > 1:
+    from PIL import Image, ImageDraw
+    im = Image.new("L", (3 * 400, 3 * 230), 40); dr = ImageDraw.Draw(im)
+    for i, (n, fb) in enumerate(shots):
+        o = Image.new("L", (128, 64)); o.putdata([255 * (fb[(y >> 3) * 128 + x] >> (y & 7) & 1) for y in range(64) for x in range(128)]); x, y = i % 3 * 400 + 8, i // 3 * 230 + 8; im.paste(o.resize((384, 192), 0), (x, y)); dr.text((x, y + 196), n, fill=255)
+    im.save(sys.argv[1])
+print(f"{fails} failure(s)"); sys.exit(fails)

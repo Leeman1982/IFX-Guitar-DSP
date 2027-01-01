@@ -107,7 +107,7 @@ python3 tools/chorus_factory/demo.py out [guitar.wav]      # hear every mode
   for the nine units where a fixed response can be measured (not the two with companders, nor the
   Uni-Vibe).
 - `m4.py` runs the engine on an emulated STM32F405. The audio matches the PC build to about 1e-5.
-- CPU load from `m4.py`: 11-64 % at default settings, 71 % worst case. This excludes flash wait
+- CPU load from `m4.py`: 7-55 % at default settings, 62 % worst case. This excludes flash wait
   states, so real hardware will read somewhat higher. The OLED shows the true figure.
 
 ## Sources
