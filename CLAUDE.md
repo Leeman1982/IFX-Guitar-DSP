@@ -737,6 +737,9 @@ modelled chorus units, mono in, stereo out. Its README has the accuracy table an
   `drag_and_drop/update.py`, `ui_test.py`.
 - Changing the parameter list, a type's number or `cl_settings` means changing `SET_MAGIC` in `settings.h`.
 - `bsp/flash_log.c` stores settings for all pedals; test it with `tools/flash_log_test/run.sh`.
+- KEY (PC13) goes to **3V3**: pull-down, pressed = high. Read it with `board_key()`.
+- After changing any pin, edit and rerun `tools/wiring/wiring.py <dir>` (it fails if the drawing and the
+  firmware disagree) and copy its PNG/PDF files to `firmware/STM32F405_WeAct/wiring/`.
 - On the M4, avoid `fminf`/`fmaxf` in audio code: they are library calls.
 
 ---

@@ -14,7 +14,7 @@ class Reset(Exception): pass
 class Board:
     def __init__(self):
         self.flash = bytearray(b"\xff" * 0x100000); self.ram = bytes(0x20000); self.ccm = bytes(0x10000)
-        self.pins = {}                       # (port, bit) -> level; default 1
+        self.pins = {}                       # (port, bit) -> level; default 1, but KEY (PC13) is 0 until pressed
         self.log = []
     def dfu(self, image, at=FLASH):          # what the ROM bootloader does
         self.flash[at - FLASH:at - FLASH + len(image)] = image
@@ -46,7 +46,7 @@ class Board:
         elif a == 0x50000010: v = 0x80000000                                 # USB core: idle, no reset pending
         elif a == 0x50000040: v = 0x1200                                     # USB core id of the F405
         elif 0x40020000 <= a < 0x40020C00 and a & 0x3FF == 0x10:
-            v = sum(self.pins.get(((a - 0x40020000) >> 10, b), 1) << b for b in range(16))
+            v = sum(self.pins.get(((a - 0x40020000) >> 10, b), int(((a - 0x40020000) >> 10, b) != (2, 13))) << b for b in range(16))
         elif a == 0xE0001004: self.cyc += 2000; v = self.cyc & 0xFFFFFFFF    # cycle counter
         return v >> 8 * (addr & 3) & (1 << 8 * n) - 1
     def _wr(self, addr, n, v):

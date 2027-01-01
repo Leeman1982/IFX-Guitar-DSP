@@ -44,7 +44,11 @@ The source tags numbers `[SCH]`, `[PUB]` or `[EST]`.
 
 ## Wiring
 
-As the [Chorus Factory](../chorus_factory/README.md#wiring), plus an optional tap switch:
+Full picture, parts list and step-by-step checklist:
+[wiring.png](../wiring/wiring.png), [checklist.png](../wiring/checklist.png),
+[PDF of both](../wiring/wiring-and-checklist.pdf).
+
+Pins: as the [Chorus Factory](../chorus_factory/README.md#wiring), plus an optional tap switch:
 
 | F405 pin | Goes to |
 |----------|---------|

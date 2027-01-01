@@ -47,6 +47,9 @@ The Uni-Vibe is a phaser, not a chorus. It is here because it was sold with a "c
 
 ## Wiring
 
+Full picture: [wiring.png](../wiring/wiring.png). It is drawn for the 80s Clean Factory; this pedal is
+wired the same, without the tap switch.
+
 | F405 pin | Goes to |
 |----------|---------|
 | PB12 | PCM1808 LRC, PCM5102 LCK |

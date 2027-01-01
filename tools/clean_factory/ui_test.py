@@ -15,7 +15,7 @@ def check(ok, what, info=""):
 b = Board(); b.dfu(open(W + "/bootloader/bootloader.bin", "rb").read()); b.dfu(open(base + ".bin", "rb").read(), 0x08010000)
 def wait(ms): t = b.r32(MS) + ms;  [b.run([MS], limit=20_000) for _ in iter(lambda: b.r32(MS) < t, False)]
 def boot(): b.start(); r = b.run([MS], [sym["main"] & ~1]); assert r == sym["main"] & ~1, r; wait(600)      # the display needs time to start
-def press(pin, ms=60): b.pins = {pin: 0}; wait(ms); b.pins = {}; wait(60)
+def press(pin, ms=60): b.pins = {pin: int(pin == KEY)}; wait(ms); b.pins = {}; wait(60)      # KEY goes to 3V3, the others to GND
 def turn(n): b._w32(DET, b.r32(DET) + n); wait(40)
 def state(): d = bytes(b.u.mem_read(SET, 8 + 8 * P * 2)); v = struct.unpack(f"<{4 + 8 * P}H", d); return dict(preset=v[0], mono=v[1], level=v[2], p=[v[4 + i * P:4 + (i + 1) * P] for i in range(8)])
 def shot(name): wait(30); shots.append((name, bytes(b.u.mem_read(OLED + 1, 128 * 8))))

@@ -85,10 +85,10 @@ static void enc_isr(void) {
 }
 struct Button {
     uint8_t pin; bool down, fired; uint32_t t;
-    void begin(void) { pinMode(pin, INPUT_PULLUP); }
+    void begin(void) { if (pin != BOARD_KEY_PIN) pinMode(pin, INPUT_PULLUP); }      /* KEY: set up by board_init */
     /* 0 nothing, 1 tap (on release), 2 held 600 ms */
     int poll(uint32_t now) {
-        bool d = digitalRead(pin) == LOW;
+        bool d = pin == BOARD_KEY_PIN ? board_key() : digitalRead(pin) == LOW;
         if (d != down && now - t > 25) { down = d; t = now; if (d) fired = false; else if (!fired) return 1; }
         if (down && !fired && now - t > 600) { fired = true; return 2; }
         return 0;

@@ -101,10 +101,10 @@ void board_init(void) {
     DWT->CYCCNT = 0;
     DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
     gpio_config(BOARD_LED_PIN, GPIO_OUT, GPIO_NOPULL, 0, false, 0);
-    gpio_config(BOARD_KEY_PIN, GPIO_IN, GPIO_PULLUP, 0, false, 0);
+    gpio_config(BOARD_KEY_PIN, GPIO_IN, GPIO_PULLDOWN, 0, false, 0);
     if (!hse) {                                   /* no crystal: signal it forever */
         for (;;) { gpio_toggle(BOARD_LED_PIN); board_delay_ms(60); }
     }
-    board_delay_ms(20);                           /* let the pull-up settle */
-    if (!gpio_read(BOARD_KEY_PIN)) board_usb_drive();
+    board_delay_ms(20);                           /* let the pull-down settle */
+    if (board_key()) board_usb_drive();
 }

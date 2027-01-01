@@ -5,7 +5,7 @@
  * Bare-metal board support: clocks, SysTick, GPIO.  CMSIS registers only — no HAL.
  *
  * On-board:
- *   LED   PB2   (active high)            KEY  PC13 (to GND, needs pull-up)
+ *   LED   PB2   (active high)            KEY  PC13 (through 330R to 3V3, needs pull-down)
  *   BOOT0 button "B0", reset button "NR", SWD header 3V3 / DIO / CLK / GND
  *   USB-C on PA11/PA12 (ROM DFU bootloader: hold B0, tap NR, release B0)
  * Avoid PA4–PA7 (footprint for the optional SPI flash on the back) and
@@ -48,6 +48,7 @@ static inline void gpio_write(uint8_t pin, bool v) {
     gpio_port(pin)->BSRR = v ? (1u << (pin & 15)) : (1u << ((pin & 15) + 16));
 }
 static inline bool gpio_read(uint8_t pin) { return (gpio_port(pin)->IDR >> (pin & 15)) & 1u; }
+static inline bool board_key(void) { return gpio_read(BOARD_KEY_PIN); }    /* pressed = high */
 static inline void gpio_toggle(uint8_t pin) { gpio_port(pin)->ODR ^= 1u << (pin & 15); }
 
 /* 168 MHz from the 8 MHz crystal, 48 MHz USB clock, PLLI2S = 86 MHz

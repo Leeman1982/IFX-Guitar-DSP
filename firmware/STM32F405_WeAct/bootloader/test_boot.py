@@ -59,7 +59,7 @@ for d, n in apps.items():
     r = boot_up(b, limit=6_000_000); check(armed and r == "timeout" and usb_on(b), f"{d}: double tap on NR opens the USB drive")
     # KEY or footswitch held at power-on
     for pin, nm_ in (((2, 13), "KEY"),) + ((((2, 3), "footswitch"),) if "factory" in d else ()):
-        b.ram = bytes(0x20000); b.pins = {pin: 0}; r = boot_up(b, ms); r2 = boot_up(b, ms, limit=6_000_000); b.pins = {}
+        b.ram = bytes(0x20000); b.pins = {pin: int(nm_ == "KEY")}; r = boot_up(b, ms); r2 = boot_up(b, ms, limit=6_000_000); b.pins = {}
         check(r == "reset" and r2 == "timeout" and usb_on(b), f"{d}: {nm_} held at power-on opens the USB drive")
 
 # wrong file: same chip family, linked over the bootloader

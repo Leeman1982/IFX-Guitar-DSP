@@ -106,7 +106,7 @@ int main(void) {
         uint32_t now = millis();
 
         /* KEY: debounced press → next preset */
-        bool key = !gpio_read(BOARD_KEY_PIN);
+        bool key = board_key();
         if (key != keyWas && now - keyT > 30) {
             keyT = now; keyWas = key;
             if (key) { preset = (preset + 1) % 3; apply_preset(preset); }

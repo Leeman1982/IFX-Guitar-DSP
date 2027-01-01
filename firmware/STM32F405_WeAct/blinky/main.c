@@ -9,7 +9,7 @@
 int main(void) {
     board_init();
     for (;;) {
-        bool key = !gpio_read(BOARD_KEY_PIN);          /* pressed = low */
+        bool key = board_key();
         gpio_toggle(BOARD_LED_PIN);
         board_delay_ms(key ? 100 : 500);
     }

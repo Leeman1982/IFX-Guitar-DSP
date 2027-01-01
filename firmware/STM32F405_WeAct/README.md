@@ -15,6 +15,7 @@ The DSP and UI code are **the same files** as the RP2350 build
 | `chorus_factory/` | **Chorus Factory**: twelve classic chorus units, stereo out. See its README. |
 | `clean_factory/` | **80s Clean Factory**: compressor, chorus, delay and reverb, stereo out. See its README. |
 | `drag_and_drop/` | Ready-made files for the USB drive. No tools needed. |
+| `wiring/` | Wiring diagram and build checklist for the two Factory pedals (drawn by `tools/wiring/wiring.py`). |
 | `bootloader/` | The USB-drive bootloader. |
 | `bsp/` | Startup (C), linker script, 168 MHz clock and PLLI2S, GPIO, stereo I2S audio, settings storage, syscalls, Arduino shim. |
 | `cmsis/` | ST + ARM register headers, vendored so a ZIP download builds offline (see `cmsis/README.md`). |
