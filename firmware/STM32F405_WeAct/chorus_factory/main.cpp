@@ -186,6 +186,9 @@ static void edit(int d) {
 
 int main(void) {
     board_init();
+    b_foot.begin();
+    board_delay_ms(20);
+    if (digitalRead(PIN_FOOT) == LOW) board_usb_drive();   /* footswitch held at power-on */
     settings_tidy();
     defaults();
     settings_load(&g_set);
@@ -200,7 +203,7 @@ int main(void) {
     gpio_config(PIN_STATUS_LED, GPIO_OUT, GPIO_NOPULL, 0, false, 0);
     pinMode(PIN_ENC_A, INPUT_PULLUP); pinMode(PIN_ENC_B, INPUT_PULLUP);
     attachInterrupt(PIN_ENC_A, enc_isr, CHANGE); attachInterrupt(PIN_ENC_B, enc_isr, CHANGE);
-    b_key.begin(); b_push.begin(); b_foot.begin();
+    b_key.begin(); b_push.begin();
 #if CF_POTS
     pots_begin();
 #endif

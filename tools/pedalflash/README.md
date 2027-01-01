@@ -58,19 +58,20 @@ For projects that have no IDE files, a `pedalflash.json` next to the sources is 
 ```
 
 - `board` makes `--board` optional: `pedalflash go firmware/STM32F405_WeAct/blinky` is enough.
+- `uf2` (`base`, `family`, `bootloader`) also writes a `.uf2` and a `-full.bin` (bootloader + app).
 - `sources` accepts globs. The other optional keys are `exclude`, `cflags`, `ldflags`, `libs`,
   `c_std` and `cpp_std`.
 
 ## WeAct STM32F405RGT6 core board (`weact-f405`)
 
-This is the default target. Flashing is over USB-C with the ROM DFU bootloader:
-1. Hold **B0**.
-2. Tap **NR**.
-3. Release **B0**.
+This is the default target. Two ways over USB-C:
+- **`drive` (default):** double-tap **NR**; the tool copies the `.uf2` to the PEDAL drive. You can
+  also drag it there yourself.
+- **`--method dfu`:** hold **B0**, tap **NR**, release **B0**. Needed once per board: it installs the
+  drive together with the firmware.
 
-The tool waits for the device, then flashes and starts the firmware. There are two ready-made
-projects, `firmware/STM32F405_WeAct/blinky` (smoke test) and `ifx_pedal` (the effects unit);
-see that folder's README.
+Projects: `firmware/STM32F405_WeAct/blinky`, `ifx_pedal` and `chorus_factory`. Ready-made files are in
+`firmware/STM32F405_WeAct/drag_and_drop`.
 
 `weact-h723` (STM32H723VGT6) is listed too, but has no ported firmware yet.
 

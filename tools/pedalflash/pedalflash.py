@@ -29,6 +29,7 @@ import os
 import platform
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tarfile
@@ -543,6 +544,7 @@ class JsonProject:
         self.libs, self.libdirs = list(j.get("libs", [])), []
         self.cflags_extra = list(j.get("cflags", []))
         self.ldflags_extra = list(j.get("ldflags", []))
+        self.uf2 = j.get("uf2")      # {"base", "family", "bootloader"}: see the README
 
     def path(self, s):
         return (self.root / s).resolve()
@@ -673,7 +675,32 @@ def build_cube(project_dir: Path, board, config, jobs, auto):
     run([tool("objcopy"), "-O", "ihex", elf, elf.with_suffix(".hex")])
     run([tool("size"), elf])
     say(f"OK: {elf}")
+    u = getattr(pj, "uf2", None)
+    if u:                       # board with a USB-drive bootloader
+        base, app = int(u["base"], 0), elf.with_suffix(".bin").read_bytes()
+        elf.with_suffix(".uf2").write_bytes(uf2(app, base, int(u["family"], 0)))
+        boot = pj.path(u["bootloader"]).read_bytes()
+        pad = base - int((board or {}).get("flash_base", "0x08000000"), 0) - len(boot)
+        if pad < 0:
+            die("the bootloader does not fit below the app")
+        full_image(elf).write_bytes(boot + b"\xff" * pad + app)
+        say(f"Drag and drop: {elf.with_suffix('.uf2')}")
     return elf
+
+
+def full_image(elf: Path):
+    """bootloader + app in one file, for the first install over DFU or ST-LINK"""
+    return elf.with_name(elf.stem + "-full.bin")
+
+
+def uf2(data: bytes, base: int, family: int) -> bytes:
+    """UF2 file (github.com/microsoft/uf2): 512-byte blocks with 256 bytes of data each"""
+    n, out = (len(data) + 255) // 256, bytearray()
+    for i in range(n):
+        d = data[i * 256:(i + 1) * 256].ljust(256, b"\xff")
+        out += struct.pack("<8I", 0x0A324655, 0x9E5D5157, 0x2000, base + i * 256, 256, i, n, family)
+        out += d.ljust(476, b"\0") + struct.pack("<I", 0x0AB16F30)
+    return bytes(out)
 
 
 def git_submodules(project_dir: Path):
@@ -797,6 +824,47 @@ def flash_dfu(board, image):
     say("Flashed. The board leaves DFU and runs the new firmware (some boards need a reset/power cycle).")
 
 
+def find_drive(board):
+    """The mounted USB drive of a UF2 bootloader, or None."""
+    if EXE:
+        roots = [Path(f"{c}:/") for c in "DEFGHIJKLMNOPQRSTUVWXYZ"]
+    else:
+        roots = [p for pat in ("/Volumes/*", "/media/*/*", "/media/*", "/run/media/*/*") for p in Path("/").glob(pat[1:])]
+    for r in roots:
+        try:
+            if board.get("uf2_id", "?") in (r / "INFO_UF2.TXT").read_text(errors="ignore"):
+                return r
+        except OSError:
+            continue
+    return None
+
+
+def flash_drive(board, image):
+    f = image if image.suffix == ".uf2" else image.with_suffix(".uf2")
+    if not f.exists():
+        die(f"{f} not found: build the project first")
+    drive = find_drive(board)
+    if not drive:
+        say("The PEDAL drive is not showing.")
+        say("  " + board.get("drive_entry", "Double-tap reset."))
+        say("  Never installed the drive on this board? Use --method dfu once instead.")
+        if sys.stdin.isatty():
+            ask("Press Enter when the drive has appeared")
+            drive = find_drive(board)
+        if not drive:
+            die("no UF2 drive found")
+    say(f"Copying {f.name} to {drive}")
+    try:
+        with open(drive / f.name, "wb") as o:
+            o.write(f.read_bytes())
+            o.flush()
+            os.fsync(o.fileno())
+    except OSError:                 # the board restarts on the last block, often before the copy "ends"
+        if find_drive(board):
+            raise
+    say("Done. The board restarts with the new firmware.")
+
+
 def do_flash(board, image: Path, method=None, extra=None, under_reset=False):
     method = method or board["methods"][0]
     if method not in board["methods"]:
@@ -807,6 +875,10 @@ def do_flash(board, image: Path, method=None, extra=None, under_reset=False):
     if not image.exists():
         die(f"{image} not found")
     say(f"Flashing {image.name} to {board['name']} via {method}")
+    if method == "drive":
+        return flash_drive(board, image)
+    if full_image(image).exists():
+        image = full_image(image)   # includes the USB-drive bootloader
     if method == "stlink":
         ex = list(extra or [])
         if under_reset:
@@ -920,7 +992,7 @@ def wizard():
     method = board["methods"][0]
     if len(board["methods"]) > 1:
         method = ask(f"Flash method {board['methods']}", method)
-    for t in ("gcc", "openocd" if method == "stlink" else "dfu-util"):
+    for t in ["gcc"] + {"stlink": ["openocd"], "dfu": ["dfu-util"]}.get(method, []):
         need_tool(t, False)
     elf = do_build(proj, board)
     if (ask("Flash it now? (y/n)", "y") or "y").lower().startswith("y"):
@@ -945,7 +1017,7 @@ def main(argv=None):
         p.add_argument("--yes", "-y", action="store_true", help="download missing tools without asking")
 
     def flashopts(p):
-        p.add_argument("--method", "-m", choices=["stlink", "dfu"])
+        p.add_argument("--method", "-m", choices=["drive", "dfu", "stlink"])
         p.add_argument("--under-reset", action="store_true", help="ST-LINK: connect with NRST held low")
         p.add_argument("--openocd-extra", action="append", help="extra OpenOCD command (before the target cfg)")
 

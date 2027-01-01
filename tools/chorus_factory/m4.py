@@ -34,11 +34,13 @@ def cyc(op, args):
 
 DEPTH = "-1.0f"            # -1: each mode's default depth
 def one(u):
-    d = tempfile.mkdtemp(); elf, out = d + "/m4.elf", d + "/out.bin"
+    d = tempfile.mkdtemp(); elf, out, ld = d + "/m4.elf", d + "/out.bin", d + "/m4.ld"
+    script = open(W + "/bsp/stm32f405_flash.ld").read()      # QEMU always boots from the start of flash
+    assert "ORIGIN = 0x08010000" in script; open(ld, "w").write(script.replace("ORIGIN = 0x08010000", "ORIGIN = 0x08000000"))
     subprocess.check_call([GCC, "-mcpu=cortex-m4", "-mthumb", "-mfpu=fpv4-sp-d16", "-mfloat-abi=hard", "-O2", "-ffunction-sections",
         "-DSTM32F405xx", f"-DCF_UNIT={u}", f"-DDEPTH={DEPTH}", f'-DUNIT_FILE="{out}"', "-I", SRC, "-I", W + "/bsp", "-I", W + "/cmsis/Device", "-I", W + "/cmsis/Core",
         HERE + "/m4_bench.c", SRC + "/chorus_factory.c", SRC + "/cf_models.c", SRC + "/cf_tables.c", W + "/bsp/startup.c", W + "/bsp/syscalls.c",
-        "-T", W + "/bsp/stm32f405_flash.ld", "--specs=nosys.specs", "--specs=nano.specs", "-Wl,--gc-sections", "-Wl,--no-warn-rwx-segments", "-lm", "-o", elf])
+        "-T", ld, "--specs=nosys.specs", "--specs=nano.specs", "-Wl,--gc-sections", "-Wl,--no-warn-rwx-segments", "-lm", "-o", elf])
     dis = subprocess.check_output([re.sub(r"gcc(\.exe)?$", r"objdump\1", GCC),
                                    "-d", "--no-show-raw-insn", elf], text=True)
     ins, sym = {}, {}

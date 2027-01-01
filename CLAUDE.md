@@ -702,6 +702,11 @@ tools/dsp_test/run.sh                                   # RP2350 sizes
 gcc ... -DIFX_REVERB_HALF_RATE=1 -DIFX_DELAY_MAX_LINE_LENGTH=22000u -DIFX_MOVING_RMS_MAX_BUF=1200
 ```
 
+**Flashing:** UF2 drag-and-drop (`bootloader/`, TinyUF2). Apps link at 0x08010000. Vector slot 0 must
+be an SRAM address, or the bootloader refuses the app; `Reset_Handler` then moves the stack to CCM.
+After changing any F405 firmware run `drag_and_drop/update.py`, and after touching startup, linker
+script or bootloader also `bootloader/build.sh --test`.
+
 ---
 
 ## 7d. Chorus Factory (separate STM32F405 pedal)

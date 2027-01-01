@@ -13,28 +13,29 @@ The DSP and UI code are **the same files** as the RP2350 build
 | `blinky/` | Board smoke test. **Flash this first.** |
 | `ifx_pedal/` | The effects unit: Boost Factory, gate, overdrive, 10-band EQ, chorus, delay, plate reverb, OLED UI. |
 | `chorus_factory/` | **Chorus Factory**: twelve classic chorus units, stereo out. See its README. |
+| `drag_and_drop/` | Ready-made files for the USB drive. No tools needed. |
+| `bootloader/` | The USB-drive bootloader. |
 | `bsp/` | Startup (C), linker script, 168 MHz clock and PLLI2S, GPIO, stereo I2S audio, syscalls, Arduino shim. |
 | `cmsis/` | ST + ARM register headers, vendored so a ZIP download builds offline (see `cmsis/README.md`). |
 
-## Flash it (USB-C, no ST-Link needed)
+## Flash it: drag a file over
 
+Double-tap **NR**, and a USB drive called PEDAL appears. Drop a `.uf2` from
+[`drag_and_drop/`](drag_and_drop/README.md) on it. Each board needs a one-time install first; that
+README has the steps.
+
+Changed the code? This builds it and copies it to the drive for you:
 ```
 python3 tools/pedalflash/pedalflash.py setup                                  # once: compiler + dfu-util
-python3 tools/pedalflash/pedalflash.py go firmware/STM32F405_WeAct/blinky
-python3 tools/pedalflash/pedalflash.py go firmware/STM32F405_WeAct/ifx_pedal
+python3 tools/pedalflash/pedalflash.py go firmware/STM32F405_WeAct/blinky     # add --method dfu on a new board
 ```
+`--method dfu` (hold B0, tap NR, release B0) installs the drive and the firmware together. On
+Windows, run `pedalflash drivers` once before using it. The drive itself needs no driver.
 
-The board is taken from each folder's `pedalflash.json`, so `--board` is not needed.
-
-When the tool asks for DFU mode:
-1. Keep USB-C plugged in.
-2. **Hold B0, tap NR, release B0.**
-3. Press Enter.
-
-The board appears as *STM32 BOOTLOADER* (USB ID 0483:df11). After flashing, dfu-util's `:leave`
-starts the new firmware.
-
-On Windows, run `pedalflash drivers` once to bind WinUSB to "STM32 BOOTLOADER" with Zadig.
+How it works: [`bootloader/`](bootloader/) is Adafruit's TinyUF2 (MIT) with a board file for this
+board and a guard so that a file made for another STM32F4 board cannot overwrite it. It uses the first
+64 KB of flash, firmware starts at 0x08010000, and the last 128 KB hold saved settings.
+`bootloader/build.sh` rebuilds it; `bootloader/build.sh --test` boots it and the firmware on a virtual board.
 
 ### Blinky
 - 1 Hz on the PB2 LED: the crystal, the 168 MHz PLL and flashing all work.
@@ -109,6 +110,7 @@ passes with them (`tools/dsp_test`, see CLAUDE.md).
 ## Status
 
 - Builds with zero warnings (`-Wall`) using the pinned xPack GCC 14.2.
-- The vector table and memory map were checked in the ELF.
+- The bootloader and all three firmwares boot on an emulated CPU, and dropped files land in flash
+  correctly (`bootloader/test_boot.py`). USB transfers themselves are not emulated.
 - **Not yet run on hardware.** Flash `blinky` first, then `ifx_pedal`. If the audio is silent
   or noisy, check the PCM1808 FMT/MD pins and the BCK/LRCK wiring before suspecting the code.

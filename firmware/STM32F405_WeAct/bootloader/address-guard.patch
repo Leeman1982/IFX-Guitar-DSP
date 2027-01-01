@@ -1,0 +1,16 @@
+diff --git a/ports/stm32f4/board_flash.c b/ports/stm32f4/board_flash.c
+index be835c0..2faa165 100644
+--- a/ports/stm32f4/board_flash.c
++++ b/ports/stm32f4/board_flash.c
+@@ -195,6 +195,11 @@ void board_flash_flush(void)
+ // TODO not working quite yet
+ bool board_flash_write(uint32_t addr, void const* data, uint32_t len)
+ {
++#ifndef TINYUF2_SELF_UPDATE
++  // A UF2 built for another STM32F4 board must not overwrite this bootloader
++  if (addr < BOARD_FLASH_APP_START || addr + len > FLASH_BASE_ADDR + BOARD_FLASH_SIZE) return false;
++#endif
++
+   // TODO skip matching contents
+   HAL_FLASH_Unlock();
+   flash_write(addr, data, len);

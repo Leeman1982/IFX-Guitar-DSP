@@ -8,15 +8,17 @@
       "openocd_target": "stm32f4x.cfg",
       "flash_base": "0x08000000",
       "methods": [
+        "drive",
         "dfu",
         "stlink"
       ],
       "project_hint": "firmware/STM32F405_WeAct/ifx_pedal",
       "dfu_entry": "USB-C plugged in: hold the B0 button, tap NR (reset), release B0. The board then shows up as 'STM32 BOOTLOADER' (0483:df11).",
       "notes": [
-        "Start with firmware/STM32F405_WeAct/blinky: LED PB2 blinks 1 Hz (5 Hz while KEY/PC13 is held).",
-        "SWD alternative: ST-LINK on the 3V3 / DIO / CLK / GND header."
-      ]
+        "First time on a new board: --method dfu once. It installs the USB drive together with the firmware."
+      ],
+      "uf2_id": "STM32F405-WeAct-v1",
+      "drive_entry": "USB-C plugged in: tap NR twice, about as fast as a double-click. A drive called PEDAL appears."
     },
     {
       "id": "weact-h723",

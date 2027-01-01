@@ -54,7 +54,9 @@ static inline void gpio_toggle(uint8_t pin) { gpio_port(pin)->ODR ^= 1u << (pin 
  * (→ fs = 47 991 Hz with MCLK = 256·fs).  Returns false if the HSE did not
  * start (then the chip keeps running on the 16 MHz HSI and the LED blinks fast). */
 bool  board_clock_init(void);
-void  board_init(void);              /* clocks + SysTick 1 kHz + DWT + LED */
+void  board_init(void);              /* clocks + SysTick 1 kHz + DWT + LED; KEY held: USB drive */
+/* Restart into the bootloader's USB drive, as a double tap on NR does. */
+void  board_usb_drive(void) __attribute__((noreturn));
 uint32_t board_millis(void);
 void  board_delay_ms(uint32_t ms);
 void  board_delay_us(uint32_t us);   /* DWT busy-wait */

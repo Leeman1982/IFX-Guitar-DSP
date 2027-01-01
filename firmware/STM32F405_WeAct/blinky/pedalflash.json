@@ -2,10 +2,25 @@
   "name": "f405_blinky",
   "board": "weact-f405",
   "mcu": "STM32F405RGTx",
-  "sources": ["main.c", "../bsp/*.c"],
-  "include": [".", "../bsp", "../cmsis/Device", "../cmsis/Core"],
-  "defines": ["STM32F405xx"],
+  "sources": [
+    "main.c",
+    "../bsp/*.c"
+  ],
+  "include": [
+    ".",
+    "../bsp",
+    "../cmsis/Device",
+    "../cmsis/Core"
+  ],
+  "defines": [
+    "STM32F405xx"
+  ],
   "ldscript": "../bsp/stm32f405_flash.ld",
   "optimization": "-O2",
-  "c_std": "gnu11"
+  "c_std": "gnu11",
+  "uf2": {
+    "base": "0x08010000",
+    "family": "0x57755a57",
+    "bootloader": "../bootloader/bootloader.bin"
+  }
 }

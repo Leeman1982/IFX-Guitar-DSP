@@ -3,12 +3,11 @@
 Twelve classic chorus units (32 modes) in one pedal, for the WeAct STM32F405RGT6 core board.
 Mono guitar in, stereo out.
 
-```
-python3 tools/pedalflash/pedalflash.py setup                                      # once
-python3 tools/pedalflash/pedalflash.py go firmware/STM32F405_WeAct/chorus_factory
-```
+**Flash it:** double-tap **NR** (or hold the footswitch while powering on) and drag
+[`chorus-factory.uf2`](../drag_and_drop/) onto the PEDAL drive. New board? Do the one-time install in
+[that folder's README](../drag_and_drop/README.md) first.
 
-When asked: hold **B0**, tap **NR**, release B0, press Enter.
+Changed the code? `python3 tools/pedalflash/pedalflash.py go firmware/STM32F405_WeAct/chorus_factory`
 
 **Status:** tested on the PC and on an emulated STM32F405. **Not yet run on real hardware.**
 

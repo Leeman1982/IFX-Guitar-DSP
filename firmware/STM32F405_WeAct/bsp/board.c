@@ -87,6 +87,12 @@ void board_delay_us(uint32_t us) {
     while ((uint32_t)(DWT->CYCCNT - t0) < n) { }
 }
 
+void board_usb_drive(void) {
+    *(volatile uint32_t *)0x2000FFFCu = 0xF01669EFu;    /* TinyUF2's double-tap mark */
+    __DSB();
+    NVIC_SystemReset();
+}
+
 void board_init(void) {
     bool hse = board_clock_init();
     SysTick_Config(SystemCoreClock / 1000u);
@@ -99,4 +105,6 @@ void board_init(void) {
     if (!hse) {                                   /* no crystal: signal it forever */
         for (;;) { gpio_toggle(BOARD_LED_PIN); board_delay_ms(60); }
     }
+    board_delay_ms(20);                           /* let the pull-up settle */
+    if (!gpio_read(BOARD_KEY_PIN)) board_usb_drive();
 }

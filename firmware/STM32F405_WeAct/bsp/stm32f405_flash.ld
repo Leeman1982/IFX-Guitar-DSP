@@ -9,7 +9,9 @@ ENTRY(Reset_Handler)
 
 MEMORY
 {
-  FLASH (rx)  : ORIGIN = 0x08000000, LENGTH = 1024K
+  /* 64 KB at the start belong to the USB-drive bootloader (../bootloader) and the
+   * last 128 KB sector to saved settings (chorus_factory/settings.c). */
+  FLASH (rx)  : ORIGIN = 0x08010000, LENGTH = 832K
   SRAM  (rwx) : ORIGIN = 0x20000000, LENGTH = 128K
   CCM   (rw)  : ORIGIN = 0x10000000, LENGTH = 64K
 }

@@ -37,5 +37,10 @@
   "cpp_std": "gnu++17",
   "ldflags": [
     "-Wl,-u,_printf_float"
-  ]
+  ],
+  "uf2": {
+    "base": "0x08010000",
+    "family": "0x57755a57",
+    "bootloader": "../bootloader/bootloader.bin"
+  }
 }

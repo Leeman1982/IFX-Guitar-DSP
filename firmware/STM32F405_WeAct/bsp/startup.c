@@ -3,6 +3,9 @@
 #include "stm32f4xx.h"
 #include "board.h"
 
+/* The USB-drive bootloader only starts an app whose first word points into SRAM,
+ * and our stack is in CCM: start on a few bytes of SRAM, then switch. */
+#define BOOT_SP 0x20020000u
 extern uint32_t _sidata, _sdata, _edata, _sbss, _ebss, _ssram, _esram, _estack;
 extern int main(void);
 extern void __libc_init_array(void);
@@ -33,7 +36,7 @@ void TIM2_IRQHandler(void) WEAK;      void OTG_FS_IRQHandler(void) WEAK;
 #define IRQ(n) [16 + (n)]
 __attribute__((section(".isr_vector"), used))
 void (*const g_vectors[16 + 82])(void) = {
-    [0]  = (void (*)(void))(&_estack),
+    [0]  = (void (*)(void))BOOT_SP,
     [1]  = Reset_Handler,
     [2]  = NMI_Handler,
     [3]  = HardFault_Handler,
@@ -60,7 +63,11 @@ void (*const g_vectors[16 + 82])(void) = {
 /* Unlisted slots are 0: an interrupt nobody enabled would fetch address 0
  * and hard-fault, which ends in the same LED pattern as Default_Handler. */
 
-void Reset_Handler(void) {
+__attribute__((naked, noreturn)) void Reset_Handler(void) {
+    __asm volatile("ldr r0, =_estack \n msr msp, r0 \n isb \n b start_c");
+}
+
+__attribute__((used, noreturn)) static void start_c(void) {
     SCB->CPACR |= (3u << 20) | (3u << 22);           /* FPU before any float code */
     /* Entered from the ROM DFU bootloader ("dfu-util … :leave") the vector
      * table may still point at system memory and the bootloader's USB IRQs

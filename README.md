@@ -6,6 +6,8 @@
 
 - `tools/pedalflash/`: choose your STM32 board, then build a CubeIDE project without the IDE
   and flash it over ST-LINK or USB DFU. See its README.
+- `firmware/STM32F405_WeAct/drag_and_drop/`: ready-made files for the WeAct F405. Double-tap reset and
+  drag one onto the USB drive.
 - `tools/dsp_test/run.sh`: host tests for the ZombiSS delay, reverb and effect switching.
   Needs only gcc.
 - `tools/chorus_factory/`: filter design, tests and demo renderer for the F405 Chorus Factory pedal
