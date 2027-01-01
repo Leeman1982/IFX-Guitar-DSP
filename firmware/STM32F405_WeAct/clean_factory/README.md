@@ -63,6 +63,8 @@ Everything except the two audio modules is optional. There is no support for pot
 | Encoder push, inside a section | edit / done | section on / off |
 
 - Edits stay in the preset you are on, and are saved 3 seconds after the last change.
+- The boot screen shows for 2.5 seconds. Sound starts at once, and any control skips it. To change
+  it, edit `tools/splash/deathship.png` and run `tools/splash/make.py`.
 - *Tap note* sets what the tempo means: 1/4, dotted 1/8 or 1/8.
 - Delay goes up to 1190 ms, or 590 ms for ping-pong. A slower tempo is halved until it fits.
 - *Decay* is the reverb time in seconds. On NONLIN it is the length of the burst.

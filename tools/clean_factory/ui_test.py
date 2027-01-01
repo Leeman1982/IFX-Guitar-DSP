@@ -25,7 +25,9 @@ from cllib import P as ID
 app = struct.unpack("<II", b.flash[0x10000:0x10008]); real_start = b.start
 def start(): real_start(); b.u.reg_write(UC_ARM_REG_MSP, app[0]); b.u.reg_write(UC_ARM_REG_SP, app[0]); b.pc = app[1] | 1
 b.start = start; b.ram = bytes(0x20000)
-boot(); s = state(); check(s["preset"] == 0 and s["level"] == 40, "empty flash: starts with preset 1 at 0 dB"); shot("main")
+boot(); s = state(); check(s["preset"] == 0 and s["level"] == 40, "empty flash: starts with preset 1 at 0 dB")
+import re; art = bytes(int(v, 16) for v in re.findall(r"0x(\w\w),", open(W + "/clean_factory/splash.h").read())); fb = lambda: bytes(b.u.mem_read(OLED + 1, 1024))
+check(fb() == art, "boot screen shown"); shot("boot screen"); wait(2600); check(fb() != art, "boot screen gives way to the menu"); shot("main")
 press(KEY); check(state()["preset"] == 1, "KEY: next preset"); press(KEY, 700); byp = b.u.mem_read(S("g_bypass"), 1)[0]; shot("bypassed"); press(FOOT); check(byp == 1 and b.u.mem_read(S("g_bypass"), 1)[0] == 0, "KEY held: bypass; footswitch: back on")
 press(FOOT, 700); check(state()["preset"] == 2, "footswitch held: next preset"); shot("preset 3")
 turn(2); press(PUSH); shot("chorus page"); turn(0); press(PUSH); turn(1); shot("editing type"); p = cur(); check(p[ID["CHO_TYPE"]] == 1 and p[ID["CHO_RATE"]] == 100, "encoder: edits the chorus type, stock knobs loaded"); press(PUSH); press(PUSH, 700); check(cur()[ID["CHO_ON"]] == 1, "push held: section on")
@@ -34,7 +36,7 @@ def taps(n, gap):
     for _ in range(n): t = b.r32(MS); b.pins = {TAP: 0}; wait(60); b.pins = {}; wait(gap - (b.r32(MS) - t))
 taps(4, 500); d = cur()[ID["DLY_MS"]]; check(abs(d - 375) < 6, "tap tempo: 120 bpm, dotted eighth", f"{d} ms, want 375")
 turn(1); press(PUSH); turn(1); d = cur()[ID["DLY_MS"]]; press(PUSH); check(abs(d - 250) < 5, "change the note: 1/8 at the same tempo", f"{d} ms, want 250")
-before = state(); wait(3600); boot(); check(state() == before, "settings survive a power cycle"); turn(4); press(PUSH); shot("reverb page"); turn(5); press(PUSH); turn(1); press(PUSH); turn(1); press(PUSH); turn(-3); check(state()["level"] == 37, "output level"); press(PUSH); shot("output page")
+before = state(); wait(3600); boot(); check(state() == before, "settings survive a power cycle"); up = fb() == art; turn(1); check(up and fb() != art, "a control skips the boot screen"); turn(-1); turn(4); press(PUSH); shot("reverb page"); turn(5); press(PUSH); turn(1); press(PUSH); turn(1); press(PUSH); turn(-3); check(state()["level"] == 37, "output level"); press(PUSH); shot("output page")
 if len(sys.argv) > 1:
     from PIL import Image, ImageDraw
     im = Image.new("L", (3 * 400, 3 * 230), 40); dr = ImageDraw.Draw(im)

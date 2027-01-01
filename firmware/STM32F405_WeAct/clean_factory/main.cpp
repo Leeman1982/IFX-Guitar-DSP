@@ -17,6 +17,7 @@ extern "C" {
 #include "audio_i2s.h"
 }
 #include "settings.h"
+#include "splash.h"
 
 static_assert(sizeof(cl_settings) % 4 == 0 && SET_WORDS <= FLASH_LOG_MAX_WORDS, "settings size");
 
@@ -186,6 +187,12 @@ static void draw(void) {
     }
     g_oled.flush();
 }
+static void draw_splash(void) {
+    g_oled.clear();
+    for (int i = 0; i < 1024; i++)
+        for (int k = 0; k < 8; k++) if (SPLASH[i] >> k & 1) g_oled.setPixel(i & 127, (i >> 7) * 8 + k, true);
+    g_oled.flush();
+}
 static void edit(int d) {
     if (s_page == PG_MAIN) { step_preset(d); return; }
     const int id = item_id();
@@ -238,9 +245,13 @@ int main(void) {
     b_key.begin(); b_push.begin(); b_tap.begin();
     g_oled.init(OLED_SDA_PIN, OLED_SCL_PIN, OLED_I2C_ADDR);        /* harmless without an OLED */
 
+    draw_splash();                     /* audio is already running; any control skips it */
+    const uint32_t splashAt = millis();
+    bool splash = true;
+
     int32_t seen = s_detents;
     uint32_t drawnAt = 0, late = audio_late_blocks(), lateAt = 0;
-    bool redraw = true;
+    bool redraw = false;
     for (;;) {
         const uint32_t now = millis();
         const int32_t d = s_detents - seen;
@@ -268,7 +279,8 @@ int main(void) {
         gpio_write(PIN_STATUS_LED, !g_bypass);
         gpio_write(BOARD_LED_PIN, warn ? ((now >> 6) & 1u) : !g_bypass);
 
-        if (redraw || now - drawnAt > 1000) { draw(); drawnAt = now; redraw = false; }
+        if (splash && (redraw || now - splashAt > 2500)) { splash = false; redraw = true; }
+        if (!splash && (redraw || now - drawnAt > 1000)) { draw(); drawnAt = now; redraw = false; }
         board_delay_ms(2);
     }
 }
