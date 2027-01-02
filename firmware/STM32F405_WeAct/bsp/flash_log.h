@@ -15,6 +15,10 @@ bool flash_log_save(uint32_t magic, const void *data, uint32_t words);
 /* Once at boot, before audio starts: when the sector is nearly full, erases it (1-2 s,
  * the CPU stops) and keeps this pedal's last record. */
 void flash_log_tidy(uint32_t magic, uint32_t words);
+/* For a pedal that keeps several records: fewer than `slots` slots of 64 bytes left?  Then load
+ * everything, erase (also before audio starts) and save it all again. */
+bool flash_log_full(uint32_t slots);
+void flash_log_erase(void);
 #ifdef __cplusplus
 }
 #endif

@@ -7,14 +7,15 @@
 | File | What it is |
 |------|------------|
 | `blinky-test.uf2` | LED test: 1 Hz blink. Try this first. |
+| `ninja-warrior.uf2` | Ninja Warrior: drives, amps, cabinets and effects, stereo out |
 | `80s-clean-factory.uf2` | 80s Clean Factory: compressor, chorus, delay, reverb, stereo out |
 | `chorus-factory.uf2` | Chorus Factory: twelve chorus units, stereo out |
 | `zombiss-multi-effect.uf2` | the ZombiSS effects chain |
 
 No drivers, no Python. Saved settings are kept.
 
-Other ways to get the drive: hold **KEY** while powering on or resetting (on the Chorus and
-Clean Factory, the footswitch works too).
+Other ways to get the drive: hold **KEY** while powering on or resetting (on the Chorus Factory,
+Clean Factory and Ninja Warrior, the footswitch works too).
 
 ## Once per board: install the drive
 The chip's built-in loader cannot show a drive, so the board needs this one time:

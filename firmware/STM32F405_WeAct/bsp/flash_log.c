@@ -66,15 +66,20 @@ bool flash_log_save(uint32_t magic, const void *data, uint32_t words) {
     return ok;
 }
 
-void flash_log_tidy(uint32_t magic, uint32_t words) {
-    uint32_t keep[FLASH_LOG_MAX_WORDS];
-    if (first_blank() + 64u * RECORD(words) < SLOTS) return;      /* room for 64 more saves */
-    const bool have = flash_log_load(magic, keep, words);
+void flash_log_erase(void) {
     unlock();
     FLASH->CR = FLASH_CR_PSIZE_1 | FLASH_CR_SER | (11u << FLASH_CR_SNB_Pos);
     FLASH->CR |= FLASH_CR_STRT;
     __DSB();
     while (FLASH->SR & FLASH_SR_BSY) { }
     lock_and_flush();
+}
+bool flash_log_full(uint32_t slots) { return first_blank() + slots >= SLOTS; }
+
+void flash_log_tidy(uint32_t magic, uint32_t words) {
+    uint32_t keep[FLASH_LOG_MAX_WORDS];
+    if (!flash_log_full(64u * RECORD(words))) return;      /* room for 64 more saves */
+    const bool have = flash_log_load(magic, keep, words);
+    flash_log_erase();
     if (have) flash_log_save(magic, keep, words);
 }

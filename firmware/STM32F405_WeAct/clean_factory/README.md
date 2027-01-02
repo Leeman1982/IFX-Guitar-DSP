@@ -9,7 +9,8 @@ Mono guitar in, stereo out. Eight presets.
 
 Changed the code? `python3 tools/pedalflash/pedalflash.py go firmware/STM32F405_WeAct/clean_factory`
 
-**Status:** tested on the PC and on an emulated STM32F405. **Not yet run on real hardware.**
+**Status:** tested on the PC and on an emulated STM32F405. Starts and shows its menu on a real board (GLASS: 59-60 % CPU).
+**Its audio has not been confirmed on real hardware yet.**
 
 ## Presets
 

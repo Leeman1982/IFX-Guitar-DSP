@@ -13,6 +13,7 @@ The DSP and UI code are **the same files** as the RP2350 build
 | `blinky/` | Board smoke test. **Flash this first.** |
 | `ifx_pedal/` | The effects unit: Boost Factory, gate, overdrive, 10-band EQ, chorus, delay, plate reverb, OLED UI. |
 | `chorus_factory/` | **Chorus Factory**: twelve classic chorus units, stereo out. See its README. |
+| `ninja_warrior/` | **Ninja Warrior**: gate, compressor, 8 drives, 12 amps, cabinets, modulation, delay, reverb and tuner, stereo out. See its README. |
 | `clean_factory/` | **80s Clean Factory**: compressor, chorus, delay and reverb, stereo out. See its README. |
 | `drag_and_drop/` | Ready-made files for the USB drive. No tools needed. |
 | `wiring/` | Wiring diagram and build checklist for the two Factory pedals (drawn by `tools/wiring/wiring.py`). |

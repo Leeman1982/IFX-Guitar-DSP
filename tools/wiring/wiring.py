@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
-"""Draws the 80s Clean Factory wiring diagram and checklist (SVG, PNG, PDF).
-  python3 wiring.py out_dir      needs: node + playwright with Chromium, Inter font
+"""Draws the wiring diagram and checklist (SVG, PNG, PDF) of the two pedals with this wiring.
+  python3 wiring.py out_dir [clean_factory | ninja_warrior]      needs: node + playwright with Chromium, Inter font
 Every wire to the F405 board is checked against the firmware's pin definitions before drawing."""
 import html, os, re, subprocess, sys
 HERE = os.path.dirname(os.path.abspath(__file__)); FW = HERE + "/../../firmware/STM32F405_WeAct"
 OUT = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else "."); os.makedirs(OUT, exist_ok=True)
+PEDAL = sys.argv[2] if len(sys.argv) > 2 else "clean_factory"
+NAME, FIRST, TAPS, EXTRA = dict(clean_factory=("80s CLEAN FACTORY v1.4", "GLASS", "", "  Joining left and right yourself can cancel the chorus."),
+    ninja_warrior=("NINJA WARRIOR v1.0", "shown on the OLED", ", hold = tuner or freeze", "  Into a real amp: Output L CAB R AMP, right side (no speaker sound)."))[PEDAL]
 W, H = 2280, 1560
 COL = dict(BCK="#1f5fd0", WS="#1a9e3f", AOUT="#12a5b5", DIN="#7a3fc4", MCK="#d6336c", SDA="#b8860b", SCL="#6b8e23", MUTE="#e07b00", ENCA="#46606e",
            ENCB="#8b4a1f", ENCSW="#a3277c", FOOT="#0b7285", TAP="#5c940d", LED="#c2255c", CON="#20c997", BAK="#e64980", AUD="#4a4a4a", GND="#111111", V9="#9b1c1c", V5="#e0452c", V3="#f08c00")
@@ -53,7 +56,7 @@ LO = "GND 5V B13 B15 C7 C9 A9 A11 A15 C11 D2 B4 B6 B8 GND".split(); LI = "GND 5V
 RI = "GND GND GND B10 B1 C5 A7 A5 A3 A1 C3 C1 C15 C13 GND".split(); RO = "3V3 3V3 3V3 B11 B2 B0 C4 A6 A4 A2 A0 C2 C0 C14 VB".split()
 X = dict(LO=1124, LI=1180, RI=1380, RO=1436); ROW = lambda i: 450 + 44 * i
 USE = dict(WS="B12", BCK="B13", AOUT="B14", DIN="B15", MCK="C6", MUTE="C7", LED="A8", SCL="B6", SDA="B7", ENCA="C0", ENCB="C1", ENCSW="C2", FOOT="C3", TAP="C4", CON="C5", BAK="B1")
-cfg = open(FW + "/clean_factory/ifx_board_config.h").read(); aud = open(FW + "/bsp/audio/audio_i2s.c").read()
+cfg = open(FW + f"/{PEDAL}/ifx_board_config.h").read(); aud = open(FW + "/bsp/audio/audio_i2s.c").read()
 fw = {k: m[0][1] + m[1] for k, d in dict(MUTE="PIN_DAC_UNMUTE", LED="PIN_STATUS_LED", SCL="OLED_SCL_PIN", SDA="OLED_SDA_PIN", ENCA="PIN_ENC_A", ENCB="PIN_ENC_B", ENCSW="PIN_ENC_PUSH", FOOT="PIN_FOOT", TAP="PIN_TAP", CON="PIN_CONFIRM", BAK="PIN_BACK").items() for m in [re.search(rf"#define {d}\s+(P[A-D])\((\d+)\)", cfg).groups()]}
 fw |= {k: m[1] + m[2] for k, m in zip(("WS", "BCK", "DIN", "AOUT", "MCK"), re.findall(r"gpio_config\((P)([A-D])\((\d+)\), +GPIO_AF", aud))}
 assert fw == USE, (fw, USE); print("all", len(USE), "signal pins match the firmware")
@@ -73,7 +76,7 @@ def board():
             late.append(f'<rect x="{x-21}" y="{y-11}" width="42" height="22" rx="11" fill="{"#fff" if k else "#2a2f3a"}" stroke="{k or "#4a5160"}" stroke-width="{3 if k else 1}"/><text x="{x}" y="{y+4.5}" font-size="12.5" font-family="{MONO}" font-weight="700" text-anchor="middle" fill="{"#111" if k else "#737b89"}">{n}</text>')
 
 # ---- header
-T(32, 48, "80s CLEAN FACTORY v1.3 — COMPLETE WIRING", 30, "#111", 800); T(32, 74, "WeAct STM32F405RGT6 · PCM1808 ADC · PCM5100A DAC · TL071 input buffer · 9V → 3.3/5/12V module", 15, "#444")
+T(32, 48, NAME + " — COMPLETE WIRING", 30, "#111", 800); T(32, 74, "WeAct STM32F405RGT6 · PCM1808 ADC · PCM5100A DAC · TL071 input buffer · 9V → 3.3/5/12V module", 15, "#444")
 T(W - 32, 48, "Wire by the NAME printed next to each pin.", 15, "#111", 700, "end"); T(W - 32, 72, "Circled numbers = steps on the checklist sheet. Pills (9V BUS, GND BUS…) = solder to that bus.", 13, "#444", 500, "end")
 x = 32
 for k, t in (("BCK", "BCK"), ("WS", "LRC / WS"), ("AOUT", "ADC data OUT"), ("DIN", "DAC data DIN"), ("MCK", "SCK (MCLK)"), ("MUTE", "DAC un-mute"), ("SDA", "OLED SDA"), ("SCL", "OLED SCL"), ("ENCA", "Enc A"), ("ENCB", "Enc B"), ("ENCSW", "Enc push"), ("CON", "Confirm"), ("BAK", "Back"), ("FOOT", "Footswitch"), ("TAP", "Tap"), ("LED", "LED"), ("AUD", "Audio")):
@@ -162,8 +165,8 @@ for y, n, ls in ((818, "9V BUS", ("D1 stripe end · module +12V pin", "TL071 pin
 T(bx + 10, 1034, "Check with a meter BEFORE power: no bus may", 11.8, "#c2183c", 700); T(bx + 10, 1049, "beep to any other bus.", 11.8, "#c2183c", 700)
 box(bx, 1078, 360, 192, "DON'T", ("× No 5V into the OLED module, DAC SD or board signal pins.", "× Don't leave FMY / MD0 / MD1 / MC floating.", "× No mono 3.5 mm plug in the DAC jack: it shorts", "   the right channel. Use a stereo plug.", "× No latching footswitch: the pedal needs a momentary one.", "× Don't bridge SB3 on the F405 board: 9V power would then", "   feed 5V back into your computer's USB.", "× Don't plug in 9V until the checklist meter tests pass."), "#fff3f3", "#f0a0a0", "#c2183c")
 # ---- notes
-box(987, 1190, 440, 306, "AUDIO NOTES", ("• Board B13 gets TWO wires (ADC BCK + DAC BCK), and B12 gets", "  TWO (ADC LRC + DAC WS). A dot ● means same wire.", "• Keep BCK, LRC/WS, OUT, DIN, SCK short: under ~10 cm each.", "• LIN wire (buffer → PCM1808): short, or shielded with the", "  shield to GND.", "• Output is STEREO: tip = left, ring = right.", "• One amp? Set Output to MONO in the menu and use either side.", "  Joining left and right yourself can cancel the chorus.", "• DAC output is LINE level (up to 2.1 V rms), far hotter than a", "  guitar. Start with Level turned down into a guitar amp.", "• NEW parts are the buffer's hum filter (R3 + C3), decoupling (C4)", "  and C2's pull-down (R4). It works without them, just noisier.", "• Signal 0 V? First suspects: FMY/MD0/MD1 not grounded, SCK missing."), "#eef5fc", "#9dbfe0", "#1a4f8a", 11.3, 17, "#123")
-box(1443, 1190, 428, 306, "CONTROLS AND FLASHING", ("• Footswitch: tap = bypass, hold = next preset.", "• Tap switch: tap the beat to set the delay time.", "• Encoder push or CONFIRM: open / edit / done. Hold: section on/off.", "• BACK: undo the edit, or go back a page.", "• KEY on the board: tap = next preset, hold = bypass.", "• Required: the two audio modules and the buffer. The rest is optional.", "", "To flash in a closed box: hold the FOOTSWITCH while powering on,", "with USB connected. A drive called PEDAL appears; drop the .uf2 on it.", "Open box: double-tap NR.", "", "USB alone runs the board and OLED, but not the audio.", "Use USB alone for flashing only; plug in the 9V to play."), "#f4f9ee", "#a9cf86", "#3d6b12", 11.3, 17, "#1c2a10")
+box(987, 1190, 440, 306, "AUDIO NOTES", ("• Board B13 gets TWO wires (ADC BCK + DAC BCK), and B12 gets", "  TWO (ADC LRC + DAC WS). A dot ● means same wire.", "• Keep BCK, LRC/WS, OUT, DIN, SCK short: under ~10 cm each.", "• LIN wire (buffer → PCM1808): short, or shielded with the", "  shield to GND.", "• Output is STEREO: tip = left, ring = right.", "• One amp? Set Output to MONO in the menu and use either side.", EXTRA, "• DAC output is LINE level (up to 2.1 V rms), far hotter than a", "  guitar. Start with Level turned down into a guitar amp.", "• NEW parts are the buffer's hum filter (R3 + C3), decoupling (C4)", "  and C2's pull-down (R4). It works without them, just noisier.", "• Signal 0 V? First suspects: FMY/MD0/MD1 not grounded, SCK missing."), "#eef5fc", "#9dbfe0", "#1a4f8a", 11.3, 17, "#123")
+box(1443, 1190, 428, 306, "CONTROLS AND FLASHING", ("• Footswitch: tap = bypass, hold = next preset.", "• Tap switch: tap the beat to set the delay time" + TAPS + ".", "• Encoder push or CONFIRM: open / edit / done. Hold: section on/off.", "• BACK: undo the edit, or go back a page.", "• KEY on the board: tap = next preset, hold = bypass, 3 s = input test.", "• Required: the two audio modules and the buffer. The rest is optional.", "", "To flash in a closed box: hold the FOOTSWITCH while powering on,", "with USB connected. A drive called PEDAL appears; drop the .uf2 on it.", "Open box: double-tap NR.", "", "USB alone runs the board and OLED, but not the audio.", "Use USB alone for flashing only; plug in the 9V to play."), "#f4f9ee", "#a9cf86", "#3d6b12", 11.3, 17, "#1c2a10")
 # ---- parts
 R(23, 660, 530, 250, "#fffdf2", "#e2d48a", 1.5, 7); T(36, 683, "PARTS YOU NEED (besides F405 board, PCM1808, PCM5100A, OLED module)", 12.5, "#111", 700)
 for i, (a, b) in enumerate((("Buffer", "TL071 (DIP-8) · R1, R2 1MΩ · R3 10kΩ · R4 100kΩ"), ("", "C1 100nF film · C2 10µF elec · C3 47µF elec · C4 100nF ceramic"), ("Power", "your 3.3/5/12V module · D1, D2 1N5817 (1N4001 OK for D1)"), ("", "Electrolytics 16V or more"), ("Jacks", "J1 2.1mm pedal DC jack (centre −) · J2 ¼\" mono jack"), ("", "Output: the DAC's own 3.5mm jack (stereo plug)"), ("Switches", "1 momentary footswitch · 1 momentary tap switch (optional)"), ("LED", "any 3 or 5 mm LED · R5 1kΩ"), ("Other", "Stripboard strips for the 4 buses · multimeter with beeper"))): T(36, 708 + 21.5 * i, a, 12, "#8a6d00", 700); T(102, 708 + 21.5 * i, b, 12)
@@ -201,7 +204,7 @@ STEPS = [("Power module (nothing plugged in)", [(1, "J1 plus (outer sleeve of th
  ("OLED + encoder module", [(42, "VCC → 3V3 BUS (not 5V)"), (43, "GND → GND BUS"), (44, "SCL → board B6"), (45, "SDA → board B7"), (46, "TRA → board C0"), (47, "TRB → board C1"), (48, "PSH → board C2"), (49, "CON → board C5"), (50, "BAK → board B1")]),
  ("Switches and LED (optional)", [(51, "Footswitch → board C3"), (52, "Footswitch other side → GND BUS"), (53, "Tap switch → board C4"), (54, "Tap switch other side → GND BUS"), (55, "Board A8 → R5 1k → LED long leg"), (56, "LED short leg (flat side) → GND BUS")])]
 used = sorted(int(v) for v in re.findall(r'font-size="11.5" font-weight="700" text-anchor="middle" fill="#111">(\d+)</text>', page1)); assert used == list(range(1, 57)) == [n for _, L in STEPS for n, _ in L], used
-svg, c2 = [], []; T(32, 48, "80s CLEAN FACTORY v1.3 — CHECKLIST", 30, "#111", 800); T(32, 74, "Tick each step as you solder it. Numbers match the circles on the wiring sheet.", 15, "#444")
+svg, c2 = [], []; T(32, 48, NAME + " — CHECKLIST", 30, "#111", 800); T(32, 74, "Tick each step as you solder it. Numbers match the circles on the wiring sheet.", 15, "#444")
 cols = [(32, STEPS[:2] + STEPS[6:]), (580, STEPS[2:3] + STEPS[5:6]), (1128, STEPS[3:5])]
 for cx, secs in cols:
     y = 130
@@ -218,7 +221,7 @@ def tests(x, y, t, L, fill, st, tc):
     return y + 10
 y = tests(1676, 130, "1. METER TESTS — nothing plugged in", ["GND BUS to 9V BUS: no steady beep", "GND BUS to 5V BUS: no steady beep", "GND BUS to 3V3 BUS: no steady beep", "9V to 5V, 9V to 3V3, 5V to 3V3: no beep", "J1 centre pin to GND BUS: beep", ("Each signal wire, pin to pin: beep", "and no beep to the pin beside it")], "#fff3f3", "#f0a0a0", "#c2183c")
 y = tests(1676, y + 8, "2. POWER TEST — modules out of their sockets", [("9V in, board and modules not fitted", "or D2 and both +5V wires not connected yet"), "9V BUS: 8 to 9.5 V", "5V BUS: 4.8 to 5.2 V", ("Unplug, fit everything, plug in again", "Anything hot within 10 s: unplug at once"), "3V3 BUS: 3.2 to 3.4 V", ("TL071 pin 6: about half of pin 7", "A meter on pin 3 reads low; that is normal")], "#eef5fc", "#9dbfe0", "#1a4f8a")
-y = tests(1676, y + 8, "3. SOUND TEST — amp volume low", [("Do steps 27–41 first, then try without OLED etc.", "The pedal starts with preset 1, GLASS"), "Boot picture on the OLED for 2.5 s", "Guitar comes out of BOTH sides of the jack", "KEY on the board: next preset", ("Board LED flickering fast: CPU overload", "Note the % shown on the OLED")], "#f4f9ee", "#a9cf86", "#3d6b12")
+y = tests(1676, y + 8, "3. SOUND TEST — amp volume low", [("Do steps 27–41 first, then try without OLED etc.", "The pedal starts with preset 1, " + FIRST), "Boot picture on the OLED for 2.5 s", "Guitar comes out of BOTH sides of the jack", "KEY on the board: next preset", ("Board LED flickering fast: CPU overload", "Note the % shown on the OLED")], "#f4f9ee", "#a9cf86", "#3d6b12")
 H2 = 1010
 page2 = f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H2}" width="{W}" height="{H2}" font-family="Inter,Arial,sans-serif"><rect width="{W}" height="{H}" fill="#fff"/>' + "".join(svg) + "</svg>"
 for n, p in (("wiring", page1), ("checklist", page2)): open(f"{OUT}/{n}.svg", "w").write(p)

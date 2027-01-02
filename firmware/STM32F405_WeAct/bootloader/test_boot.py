@@ -33,11 +33,15 @@ def drag(b, uf2_bytes):
     b.flash[:0x10000] = shipped
     return ok, intact
 
+def uf2(image, at):
+    n = -(-len(image) // 256); image = image.ljust(n * 256, b"\0")
+    return b"".join(struct.pack("<8I", 0x0A324655, 0x9E5D5157, 0x2000, at + i * 256, 256, i, n, 0x57755A57) + image[i * 256:i * 256 + 256] + b"\0" * 220 + struct.pack("<I", 0x0AB16F30) for i in range(n))
+
 # 1. new board
 b = Board(); b.dfu(boot); r = boot_up(b, limit=6_000_000)
 check(r == "timeout" and usb_on(b), "new board, bootloader only: goes straight to the USB drive")
 
-apps = {"blinky": "f405_blinky", "ifx_pedal": "zombiss_f405", "chorus_factory": "chorus_factory", "clean_factory": "clean_factory"}
+apps = {"blinky": "f405_blinky", "ifx_pedal": "zombiss_f405", "chorus_factory": "chorus_factory", "clean_factory": "clean_factory", "ninja_warrior": "ninja_warrior"}
 saved = bytes(range(256)) * 4
 for d, n in apps.items():
     base = f"{HERE}/../{d}/build/pedalflash/default/{n}"; sym = nm(base + ".elf"); raw = open(base + ".bin", "rb").read()
@@ -46,6 +50,11 @@ for d, n in apps.items():
     check(ok == n_blocks and bytes(b.flash[0x10000:0x10000 + len(raw)]) == raw, f"{d}: dragged .uf2 lands in flash, byte for byte", f"{n_blocks} blocks, {[l for l in b.log if 'erase' in l]}")
     check(bytes(b.flash[0xE0000:0xE0000 + 1024]) == saved and intact, f"{d}: saved settings and bootloader untouched")
     ms = [v for k, v in sym.items() if k.startswith("s_ms")]
+    if d == "ninja_warrior":                                   # a cabinet file from ir-loader.html goes beside the firmware
+        check(len(raw) < 0xB0000, f"{d}: firmware ends below the cabinets", f"{len(raw)} bytes")
+        cab = os.urandom(96 + 4 * 8320); ok, intact = drag(b, uf2(cab, 0x080C0000))
+        check(intact and bytes(b.flash[0xC0000:0xC0000 + len(cab)]) == cab and bytes(b.flash[0x10000:0x10000 + len(raw)]) == raw and bytes(b.flash[0xE0000:0xE0000 + 1024]) == saved,
+              f"{d}: dragged cabinets land in flash, firmware and settings untouched", f"{ok} blocks")
     r = boot_up(b, ms, [sym["main"]])
     sp = b.u.reg_read(UC_ARM_REG_SP)
     check(r == sym["main"] & ~1 and 0x10000000 < sp <= 0x10010000 and b.io.get(0xE000ED08, 0) == 0x08010000, f"{d}: starts after one reset", f"stack {sp:#x}, vectors {b.io.get(0xE000ED08, 0):#x}")
@@ -58,7 +67,7 @@ for d, n in apps.items():
     b.start(); b.run([TICK], limit=2_000_000); armed = struct.unpack("<I", b.ram[0xFFFC:0x10000])[0] == 0xF01669EF
     r = boot_up(b, limit=6_000_000); check(armed and r == "timeout" and usb_on(b), f"{d}: double tap on NR opens the USB drive")
     # KEY or footswitch held at power-on
-    for pin, nm_ in (((2, 13), "KEY"),) + ((((2, 3), "footswitch"),) if "factory" in d else ()):
+    for pin, nm_ in (((2, 13), "KEY"),) + ((((2, 3), "footswitch"),) if "factory" in d or "ninja" in d else ()):
         b.ram = bytes(0x20000); b.pins = {pin: int(nm_ == "KEY")}; r = boot_up(b, ms); r2 = boot_up(b, ms, limit=6_000_000); b.pins = {}
         check(r == "reset" and r2 == "timeout" and usb_on(b), f"{d}: {nm_} held at power-on opens the USB drive")
 

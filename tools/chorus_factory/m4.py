@@ -34,6 +34,7 @@ def cyc(op, args):
 
 DEPTH = "-1.0f"            # -1: each mode's default depth
 SYM = {}
+TRACE = None               # set to []: (address, [(instruction address, cycles)...]) of every block executed, see flash.py
 PROFILE = None             # set to {} to collect cycles per sample by code address
 def one(u):
     return (u, *measure([HERE + "/m4_bench.c", SRC + "/chorus_factory.c", SRC + "/cf_models.c", SRC + "/cf_tables.c"],
@@ -62,7 +63,7 @@ def measure(sources, flags):
         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, errors="ignore")
     tb, cur, on, total, count, seq = {}, None, False, {}, {}, 0
     bb, be = sym["mark_begin"], sym["mark_end"]
-    cost_of = {}                                          # block -> (cycles, instructions)
+    il, cost_of = {}, {}                                          # block -> (cycles, instructions)
     for ln in q.stdout:
         if ln.startswith("Trace"):
             a = int(re.search(r"\[[0-9a-f]+/([0-9a-f]+)/", ln)[1], 16)
@@ -72,8 +73,11 @@ def measure(sources, flags):
                 if a not in cost_of:
                     l = [ins[i] for i in range(a, a + tb[a], 2) if i in ins]; cost_of[a] = (sum(l), len(l))
                 if PROFILE is not None: PROFILE[a] = PROFILE.get(a, 0) + cost_of[a][0] / 128
+                if TRACE is not None:
+                    if a not in il: il[a] = [(i, ins[i]) for i in range(a, a + tb[a], 2) if i in ins]
+                    TRACE.append(il[a])
                 c, k = cost_of[a]; total[seq // 2] = total.get(seq // 2, 0) + c; count[seq // 2] = count.get(seq // 2, 0) + k
-        elif ln.startswith("0x"): cur = int(ln.split(":")[0], 16); tb[cur] = 0; cost_of.pop(cur, None)
+        elif ln.startswith("0x"): cur = int(ln.split(":")[0], 16); tb[cur] = 0; cost_of.pop(cur, None); il.pop(cur, None)
         elif ln.startswith("OBJD-T:"): tb[cur] += len(ln.split()[1]) // 2          # code bytes in this block
     q.wait()
     audio = np.fromfile(out, np.float32)

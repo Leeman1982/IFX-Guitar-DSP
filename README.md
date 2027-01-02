@@ -12,6 +12,9 @@
   Needs only gcc.
 - `tools/chorus_factory/`: filter design, tests and demo renderer for the F405 Chorus Factory pedal
   (`firmware/STM32F405_WeAct/chorus_factory/`).
+- `tools/ninja_warrior/`: table generator, tests, CPU check and demo renderer for the F405 Ninja Warrior pedal
+  (`firmware/STM32F405_WeAct/ninja_warrior/`).
+- `tools/ir_loader/`: offline web page that turns cabinet WAVs into a file for the PEDAL drive.
 - `tools/clean_factory/`: tests, CPU check and demo renderer for the F405 80s Clean Factory pedal
   (`firmware/STM32F405_WeAct/clean_factory/`).
 - `tools/splash/`: boot-screen picture for the 80s Clean Factory and its converter.

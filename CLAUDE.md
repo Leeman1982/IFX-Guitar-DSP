@@ -744,6 +744,22 @@ modelled chorus units, mono in, stereo out. Its README has the accuracy table an
 
 ---
 
+## 7f. Ninja Warrior (separate STM32F405 pedal)
+
+`firmware/STM32F405_WeAct/ninja_warrior`: gate > comp > drive > amp > cab > mod > delay > reverb, tuner, stereo out.
+
+- `ultimate.h` and `uf_front.h` are the contracts between menu, effects and guitar side. `uf_front_tables*.c` are
+  **generated** by `tools/ninja_warrior/front/design.py`.
+- After any change run `tools/ninja_warrior/{test,cpu,ui_test}.py` and `front/test.py`; after an amp, drive or cab
+  change first `level.py -w`.
+- `uf_tuner_hz` does one slice of work per call: call it every main-loop turn.
+- Flash: firmware must end below 0x080C0000 (user cabinets, written by `tools/ir_loader`); settings at 0x080E0000.
+  Changing a parameter list or type number means changing `SET_MAGIC` in `settings.h`.
+- SRAM is 91 % full; about 12 KB is kept for SD (v1.1) and USB audio (v1.2).
+- `tools/chorus_factory/flash.py` models flash wait states. A real board read 7 % above cycles plus that model.
+
+---
+
 ## 8. I2S Audio Specifications
 
 ### Input (PCM1808 ADC)

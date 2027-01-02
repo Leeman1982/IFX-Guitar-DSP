@@ -4,7 +4,7 @@ import shutil, subprocess, sys
 from pathlib import Path
 HERE = Path(__file__).resolve().parent; W = HERE.parent
 PF = W.parents[1] / "tools/pedalflash/pedalflash.py"
-for folder, elf, name in (("clean_factory", "clean_factory", "80s-clean-factory"), ("chorus_factory", "chorus_factory", "chorus-factory"), ("ifx_pedal", "zombiss_f405", "zombiss-multi-effect"),
+for folder, elf, name in (("ninja_warrior", "ninja_warrior", "ninja-warrior"), ("clean_factory", "clean_factory", "80s-clean-factory"), ("chorus_factory", "chorus_factory", "chorus-factory"), ("ifx_pedal", "zombiss_f405", "zombiss-multi-effect"),
                           ("blinky", "f405_blinky", "blinky-test")):
     subprocess.check_call([sys.executable, str(PF), "build", str(W / folder)], stdout=subprocess.DEVNULL)
     shutil.copyfile(W / folder / "build/pedalflash/default" / f"{elf}.uf2", HERE / f"{name}.uf2"); print("updated", name + ".uf2")
