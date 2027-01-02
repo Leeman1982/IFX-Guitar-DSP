@@ -74,6 +74,9 @@ Everything except the two audio modules is optional. There is no support for pot
 | BACK, while editing | undo this edit | same as tap |
 | BACK, otherwise | back to the main page, then to its top line | same as tap |
 
+- **A control does nothing?** Hold KEY for 3 seconds. The input test shows every control live (0 = pressed
+  or closed), counts the encoder clicks and names the last pins that moved, so a wire on the wrong pin
+  shows up. Tap KEY to leave.
 - Edits stay in the preset you are on, and are saved 3 seconds after the last change.
 - The boot screen shows for 2.5 seconds. Sound starts at once, and any control skips it. To change
   it, edit `tools/splash/deathship.png` and run `tools/splash/make.py`.

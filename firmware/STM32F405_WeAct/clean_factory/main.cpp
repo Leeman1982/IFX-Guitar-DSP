@@ -83,17 +83,28 @@ static bool tap(uint32_t now) {        /* average of the last taps of one run */
 
 /* ---- encoder and buttons --------------------------------------------------- */
 static volatile int32_t s_detents;
+static volatile uint32_t s_encT;       /* time of the last edge */
+static volatile uint8_t s_encAB = 3;
+static volatile bool s_encHalf;        /* this encoder moves half a cycle per click */
 static void enc_isr(void) {
     static const int8_t T[16] = { 0, 1, -1, 0, -1, 0, 0, 1, 1, 0, 0, -1, 0, -1, 1, 0 };
-    static uint8_t last = 3;
     static int8_t acc;
     uint8_t ab = (uint8_t)((digitalRead(PIN_ENC_A) << 1) | digitalRead(PIN_ENC_B));
-    acc = (int8_t)(acc + T[(last << 2) | ab]);
-    last = ab;
-    if (ab == 3) {                     /* resting position: a detent, whatever bounced */
+    acc = (int8_t)(acc + T[(s_encAB << 2) | ab]);
+    s_encAB = ab; s_encT = millis();
+    if (ab == 3 || (ab == 0 && s_encHalf)) {        /* resting position: a detent, whatever bounced */
         if (acc >= 2) s_detents++; else if (acc <= -2) s_detents--;
         acc = 0;
     }
+}
+/* Most encoders rest with both contacts open.  Some rest open, closed, open...: one that settles
+ * at both, twice, is of that kind.  (One that always rests closed needs no special care.) */
+static void enc_learn(uint32_t now) {
+    static uint8_t rest = 1, flips;
+    const uint8_t ab = s_encAB;
+    if (s_encHalf || (ab != 0 && ab != 3) || (int32_t)(now - s_encT) < 250 || ab == rest) return;
+    if (rest != 1 && ++flips >= 2) s_encHalf = true;
+    rest = ab;
 }
 struct Button {
     uint8_t pin; bool down, fired; uint32_t t;
@@ -233,6 +244,54 @@ static void hold(void) {
     s_edit = false;
 }
 
+/* ---- input test: hold KEY for 3 seconds, tap it to leave ---------------------
+ * Live level of every control (0 = pressed or closed), and the names of the last
+ * pins that moved, on any free pin: a wire on the wrong pin shows up by name. */
+static void input_test(void) {
+    static const uint8_t WATCH[] = { PC(0), PC(1), PC(2), PC(5), PB(1), PC(3), PC(4),
+        PA(0), PA(1), PA(2), PA(3), PA(4), PA(5), PA(6), PA(7), PA(9), PA(10), PA(15), PB(0), PB(3), PB(4), PB(5),
+        PB(8), PB(9), PB(10), PB(11), PC(8), PC(9), PC(10), PC(11), PC(12), PC(14), PC(15), PD(2) };
+    enum { N = sizeof WATCH };
+    bool was[N]; char moved[4][4] = { "", "", "", "" }, b[24];
+    for (int i = 0; i < N; i++) pinMode(WATCH[i], INPUT_PULLUP);
+    board_delay_ms(5);
+    for (int i = 0; i < N; i++) was[i] = gpio_read(WATCH[i]);
+    const int32_t from = s_detents;
+    bool released = false;
+    for (uint32_t drawn = 0;;) {
+        const uint32_t now = millis();
+        for (int i = 0; i < N; i++) {
+            const bool v = gpio_read(WATCH[i]);
+            if (v == was[i]) continue;
+            was[i] = v;
+            snprintf(b, sizeof b, "%c%d", 'A' + (WATCH[i] >> 4), WATCH[i] & 15);
+            int k = 0;
+            while (k < 3 && strcmp(moved[k], b)) k++;
+            for (; k > 0; k--) memcpy(moved[k], moved[k - 1], 4);
+            memcpy(moved[0], b, 4);
+        }
+        if (!board_key()) released = true; else if (released) break;
+        enc_learn(now);
+        CL_Service(&g_cl);
+        if (now - drawn > 60) {
+            drawn = now;
+            g_oled.clear();
+            g_oled.fillRect(0, 0, 128, 9, true);
+            g_oled.drawString(1, 1, "INPUT TEST  KEY=exit", true);
+            snprintf(b, sizeof b, "TRA C0 %d  TRB C1 %d", was[0], was[1]); g_oled.drawString(2, 11, b, false);
+            snprintf(b, sizeof b, "PSH C2 %d  CON C5 %d", was[2], was[3]); g_oled.drawString(2, 20, b, false);
+            snprintf(b, sizeof b, "BAK B1 %d", was[4]); g_oled.drawString(2, 29, b, false);
+            snprintf(b, sizeof b, "FOOT C3 %d TAP C4 %d", was[5], was[6]); g_oled.drawString(2, 38, b, false);
+            snprintf(b, sizeof b, "Clicks %d%s", (int)(s_detents - from), s_encHalf ? " (half)" : ""); g_oled.drawString(2, 47, b, false);
+            snprintf(b, sizeof b, "Moved %s %s %s %s", moved[0], moved[1], moved[2], moved[3]); g_oled.drawString(2, 56, b, false);
+            g_oled.flush();
+        }
+        board_delay_ms(1);
+    }
+    while (board_key()) board_delay_ms(1);
+    board_delay_ms(30);
+}
+
 int main(void) {
     board_init();
     b_foot.begin();
@@ -285,6 +344,10 @@ int main(void) {
         e = b_key.poll(now);
         if (e == 1) { step_preset(1); other = redraw = true; }
         if (e == 2) { toggle_bypass(); redraw = true; }
+        if (b_key.down && now - b_key.t > 3000) {        /* the hold also toggled bypass: undo that */
+            toggle_bypass(); input_test(); seen = s_detents; splash = false; redraw = true;
+        }
+        enc_learn(now);
         if (b_tap.poll(now) == 3 && tap(now)) other = redraw = true;
         if (other) s_undo = g_set;
         CL_Service(&g_cl);
