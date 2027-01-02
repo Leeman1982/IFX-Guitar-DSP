@@ -7,7 +7,7 @@ HERE = os.path.dirname(os.path.abspath(__file__)); FW = HERE + "/../../firmware/
 OUT = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else "."); os.makedirs(OUT, exist_ok=True)
 W, H = 2280, 1560
 COL = dict(BCK="#1f5fd0", WS="#1a9e3f", AOUT="#12a5b5", DIN="#7a3fc4", MCK="#d6336c", SDA="#b8860b", SCL="#6b8e23", MUTE="#e07b00", ENCA="#46606e",
-           ENCB="#8b4a1f", ENCSW="#a3277c", FOOT="#0b7285", TAP="#5c940d", LED="#c2255c", AUD="#4a4a4a", GND="#111111", V9="#9b1c1c", V5="#e0452c", V3="#f08c00")
+           ENCB="#8b4a1f", ENCSW="#a3277c", FOOT="#0b7285", TAP="#5c940d", LED="#c2255c", CON="#20c997", BAK="#e64980", AUD="#4a4a4a", GND="#111111", V9="#9b1c1c", V5="#e0452c", V3="#f08c00")
 MONO = "'Liberation Mono','DejaVu Sans Mono',monospace"
 svg, wires, late = [], [], []
 def T(x, y, s, size=13, fill="#222", w=500, a="start", mono=False, it=False, out=None, sp=None):
@@ -52,9 +52,9 @@ def diode(x, y, left): late.append(f'<rect x="{x-19}" y="{y-8}" width="38" heigh
 LO = "GND 5V B13 B15 C7 C9 A9 A11 A15 C11 D2 B4 B6 B8 GND".split(); LI = "GND 5V B12 B14 C6 C8 A8 A10 A12 C10 C12 B3 B5 B7 B9".split()
 RI = "GND GND GND B10 B1 C5 A7 A5 A3 A1 C3 C1 C15 C13 GND".split(); RO = "3V3 3V3 3V3 B11 B2 B0 C4 A6 A4 A2 A0 C2 C0 C14 VB".split()
 X = dict(LO=1124, LI=1180, RI=1380, RO=1436); ROW = lambda i: 450 + 44 * i
-USE = dict(WS="B12", BCK="B13", AOUT="B14", DIN="B15", MCK="C6", MUTE="C7", LED="A8", SCL="B6", SDA="B7", ENCA="C0", ENCB="C1", ENCSW="C2", FOOT="C3", TAP="C4")
+USE = dict(WS="B12", BCK="B13", AOUT="B14", DIN="B15", MCK="C6", MUTE="C7", LED="A8", SCL="B6", SDA="B7", ENCA="C0", ENCB="C1", ENCSW="C2", FOOT="C3", TAP="C4", CON="C5", BAK="B1")
 cfg = open(FW + "/clean_factory/ifx_board_config.h").read(); aud = open(FW + "/bsp/audio/audio_i2s.c").read()
-fw = {k: m[0][1] + m[1] for k, d in dict(MUTE="PIN_DAC_UNMUTE", LED="PIN_STATUS_LED", SCL="OLED_SCL_PIN", SDA="OLED_SDA_PIN", ENCA="PIN_ENC_A", ENCB="PIN_ENC_B", ENCSW="PIN_ENC_PUSH", FOOT="PIN_FOOT", TAP="PIN_TAP").items() for m in [re.search(rf"#define {d}\s+(P[A-D])\((\d+)\)", cfg).groups()]}
+fw = {k: m[0][1] + m[1] for k, d in dict(MUTE="PIN_DAC_UNMUTE", LED="PIN_STATUS_LED", SCL="OLED_SCL_PIN", SDA="OLED_SDA_PIN", ENCA="PIN_ENC_A", ENCB="PIN_ENC_B", ENCSW="PIN_ENC_PUSH", FOOT="PIN_FOOT", TAP="PIN_TAP", CON="PIN_CONFIRM", BAK="PIN_BACK").items() for m in [re.search(rf"#define {d}\s+(P[A-D])\((\d+)\)", cfg).groups()]}
 fw |= {k: m[1] + m[2] for k, m in zip(("WS", "BCK", "DIN", "AOUT", "MCK"), re.findall(r"gpio_config\((P)([A-D])\((\d+)\), +GPIO_AF", aud))}
 assert fw == USE, (fw, USE); print("all", len(USE), "signal pins match the firmware")
 def pin(name, col=None):
@@ -73,12 +73,12 @@ def board():
             late.append(f'<rect x="{x-21}" y="{y-11}" width="42" height="22" rx="11" fill="{"#fff" if k else "#2a2f3a"}" stroke="{k or "#4a5160"}" stroke-width="{3 if k else 1}"/><text x="{x}" y="{y+4.5}" font-size="12.5" font-family="{MONO}" font-weight="700" text-anchor="middle" fill="{"#111" if k else "#737b89"}">{n}</text>')
 
 # ---- header
-T(32, 48, "80s CLEAN FACTORY v1.2 — COMPLETE WIRING", 30, "#111", 800); T(32, 74, "WeAct STM32F405RGT6 · PCM1808 ADC · PCM5100A DAC · TL071 input buffer · 9V → 3.3/5/12V module", 15, "#444")
+T(32, 48, "80s CLEAN FACTORY v1.3 — COMPLETE WIRING", 30, "#111", 800); T(32, 74, "WeAct STM32F405RGT6 · PCM1808 ADC · PCM5100A DAC · TL071 input buffer · 9V → 3.3/5/12V module", 15, "#444")
 T(W - 32, 48, "Wire by the NAME printed next to each pin.", 15, "#111", 700, "end"); T(W - 32, 72, "Circled numbers = steps on the checklist sheet. Pills (9V BUS, GND BUS…) = solder to that bus.", 13, "#444", 500, "end")
 x = 32
-for k, t in (("BCK", "BCK"), ("WS", "LRC / WS"), ("AOUT", "ADC data OUT"), ("DIN", "DAC data DIN"), ("MCK", "SCK (MCLK)"), ("MUTE", "DAC un-mute"), ("SDA", "OLED SDA"), ("SCL", "OLED SCL"), ("ENCA", "Enc A"), ("ENCB", "Enc B"), ("ENCSW", "Enc SW"), ("FOOT", "Footswitch"), ("TAP", "Tap"), ("LED", "LED"), ("AUD", "Audio")):
+for k, t in (("BCK", "BCK"), ("WS", "LRC / WS"), ("AOUT", "ADC data OUT"), ("DIN", "DAC data DIN"), ("MCK", "SCK (MCLK)"), ("MUTE", "DAC un-mute"), ("SDA", "OLED SDA"), ("SCL", "OLED SCL"), ("ENCA", "Enc A"), ("ENCB", "Enc B"), ("ENCSW", "Enc push"), ("CON", "Confirm"), ("BAK", "Back"), ("FOOT", "Footswitch"), ("TAP", "Tap"), ("LED", "LED"), ("AUD", "Audio")):
     raw(f'<path d="M{x} 109 h28" stroke="{COL[k]}" stroke-width="5" stroke-linecap="round"/>'); T(x + 36, 114, t, 12.5, "#222", 600); x += 62 + 7.3 * len(t)
-T(W - 32, 114, "Crossing wires hop: NOT connected. A dot ● means connected.", 12.5, "#444", 500, "end")
+T(W - 32, 114, "Hop = NOT connected. Dot ● = connected.", 12.5, "#444", 500, "end")
 
 # ---- DAC
 T(97, 188, "PCM5100A DAC", 15, "#111", 700); R(243, 168, 81, 40, "#222", "#555", 1.5, 5); raw('<circle cx="284" cy="184" r="8" fill="#000" stroke="#666"/>'); T(332, 180, "3.5 mm STEREO LINE OUT → amps", 12, "#222", 600); T(332, 196, "(stereo plug, see notes)", 11, "#666")
@@ -111,33 +111,35 @@ wire("AOUT", [(680, 1108)] + inner("AOUT", 680)); wire("MCK", [(793, 1108)] + in
 for x, n in ((598, 27), (655, 28), (712, 29), (818, 30)): num(x, 1060 if n != 30 else 1030, n)
 num(385, 470, 39); num(442, 470, 40); num(497, 470, 41); num(268, 560, 37)
 # board power
-power([(1034, 450), (1124, 450)], "GND BUS"); pill(1010, 450, "GND BUS"); num(960, 450, 10)
-power([(880, 494), (1124, 494)], "5V BUS"); pill(880, 494, "5V BUS"); diode(990, 494, False); T(990, 478, "D2 1N5817 (stripe → board)", 11, "#222", 600, "middle"); num(828, 494, 9)
+power([(1034, 450), (1124, 450)], "GND BUS"); pill(996, 450, "GND BUS"); num(946, 450, 10)
+power([(880, 494), (1124, 494)], "5V BUS"); pill(880, 494, "5V BUS"); diode(990, 494, False); T(972, 478, "D2 1N5817 (stripe → board)", 11, "#222", 600, "middle"); num(828, 494, 9)
 power([(1034, 1066), (1124, 1066)], "GND BUS"); pill(1030, 1066, "GND BUS"); num(980, 1066, 11)
 # LED
-wire("LED", [(960, 692), (1180, 692), (1180, 714)]); power([(850, 692), (940, 692)], "GND BUS"); pill(860, 692, "GND BUS"); resistor(1040, 692, False); late.append(f'<path d="M963 680 V704 L939 692 Z" fill="{COL["LED"]}"/><path d="M937 680 V704" stroke="#111" stroke-width="3"/><path d="M948 676 l-6 -9 M957 675 l-6 -9" stroke="{COL["LED"]}" stroke-width="2"/>')
-T(950, 722, "LED1", 11.5, "#222", 700, "middle"); T(950, 736, "flat side → GND", 10.5, "#666", 500, "middle"); T(1040, 720, "R5 1k", 11.5, "#222", 700, "middle"); num(990, 714, 55); num(906, 714, 56); T(848, 664, "STATUS LED (on = effect on)", 12, "#111", 700)
-# OLED
-R(820, 830, 164, 124, "#123a63", "#0b2747", 1.5, 6); R(830, 842, 92, 88, "#05080d", "#000", 1, 2); T(876, 880, "OLED", 14, "#58d0ff", 700, "middle", True); T(876, 898, "128×64", 11.5, "#58d0ff", 500, "middle", True); T(876, 914, "I2C 0x3C", 11.5, "#58d0ff", 500, "middle", True)
-for n, y in (("GND", 846), ("VCC", 874), ("SCL", 904), ("SDA", 934)): T(968, y + 4, n, 11, "#fff", 700, "end", True); pad(982, y)
-power([(982, 846), (1034, 846)], "GND BUS"); pill(1030, 846, "GND BUS"); num(1078, 846, 42); power([(982, 874), (1034, 874)], "3V3 BUS"); pill(1030, 874, "3V3 BUS"); num(1078, 874, 43)
-wire("SCL", [(982, 904), (1060, 904), (1060, 978), (1124, 978)]); wire("SDA", [(982, 934), (1034, 934), (1034, 1000), (1180, 1000), (1180, 1022)]); num(1078, 958, 44); num(1060, 1020, 45)
-T(902, 972, "Pin order differs between", 11, COL["V9"], 600, "middle"); T(902, 986, "OLED makers: match the NAMES!", 11, COL["V9"], 600, "middle")
+wire("LED", [(960, 692), (1180, 692), (1180, 714)]); power([(850, 692), (940, 692)], "GND BUS"); pill(860, 692, "GND BUS"); resistor(1022, 692, False); late.append(f'<path d="M963 680 V704 L939 692 Z" fill="{COL["LED"]}"/><path d="M937 680 V704" stroke="#111" stroke-width="3"/><path d="M948 676 l-6 -9 M957 675 l-6 -9" stroke="{COL["LED"]}" stroke-width="2"/>')
+T(950, 722, "LED1", 11.5, "#222", 700, "middle"); T(950, 736, "flat side → GND", 10.5, "#666", 500, "middle"); T(1022, 720, "R5 1k", 11.5, "#222", 700, "middle"); num(990, 714, 55); num(906, 714, 56); T(848, 664, "STATUS LED (on = effect on)", 12, "#111", 700)
+# OLED + encoder module, seen with the picture upright
+MP = {n: 1594 + 31 * i for i, n in enumerate("CON SDA SCL PSH TRA TRB BAK GND VCC".split())}; MN = dict(VCC=42, GND=43, SCL=44, SDA=45, TRA=46, TRB=47, PSH=48, CON=49, BAK=50)
+R(1574, 214, 294, 190, "#1450a0", "#0b2f66", 1.5, 8); R(1590, 288, 172, 102, "#05080d", "#000", 1, 2); T(1676, 334, "OLED", 14, "#58d0ff", 700, "middle", True); T(1676, 352, "128×64 I2C 0x3C", 11.5, "#58d0ff", 500, "middle", True)
+raw('<circle cx="1818" cy="340" r="22" fill="#7d8188" stroke="#333" stroke-width="2"/><circle cx="1818" cy="340" r="12" fill="#c9ccd1" stroke="#666"/>')
+for y, t, ty in ((301, "BACK", 305), (379, "CONFIRM", 398)): R(1806 if t == "CONFIRM" else 1826, y - 7, 24, 14, "#d9d4c6", "#555", 1, 2)
+T(1820, 305, "BACK", 10, "#fff", 700, "end"); T(1818, 399, "CONFIRM", 10, "#fff", 700, "middle")
+for n, x in MP.items(): pad(x, 228); T(x, 252, n, 11, "#fff", 700, "middle", True); num(x, 269, MN[n])
+T(1574, 424, "OLED + ENCODER MODULE (your 9-pin board)", 12.5, "#111", 700)
+power([(MP["GND"], 228), (MP["GND"], 160)], "GND BUS"); pill(1822, 160, "GND BUS"); power([(MP["VCC"], 228), (MP["VCC"], 190)], "3V3 BUS"); pill(1848, 190, "3V3 BUS")
+wire("BAK", [(MP["BAK"], 228), (MP["BAK"], 130), (1484, 130), (1484, 604), (1380, 604), (1380, 626)]); wire("ENCB", [(MP["TRB"], 228), (MP["TRB"], 142), (1502, 142), (1502, 956), (1380, 956), (1380, 934)])
+wire("ENCA", [(MP["TRA"], 228), (MP["TRA"], 154), (1520, 154), (1520, 978), (1436, 978)]); wire("ENCSW", [(MP["PSH"], 228), (MP["PSH"], 164), (1538, 164), (1538, 934), (1436, 934)])
+wire("CON", [(MP["CON"], 228), (MP["CON"], 206), (1556, 206), (1556, 648), (1380, 648), (1380, 670)])
+wire("SCL", [(MP["SCL"], 228), (MP["SCL"], 182), (1054, 182), (1054, 978), (1124, 978)]); wire("SDA", [(MP["SDA"], 228), (MP["SDA"], 194), (1076, 194), (1076, 1000), (1180, 1000), (1180, 1022)])
 # ---- right side
-power([(1436, 450), (1540, 450)], "3V3 BUS"); pill(1540, 450, "3V3 BUS"); num(1594, 450, 12); T(1508, 476, "← the ONLY source of 3V3", 11.5, "#c26a00", 700)
+power([(1436, 450), (1620, 450)], "3V3 BUS"); pill(1620, 450, "3V3 BUS"); num(1672, 450, 12); T(1690, 454, "← the ONLY source of 3V3", 11.5, "#c26a00", 700)
 def switch(y, title, sub, net, n1, n2, lane):
     R(1660, y - 30, 100, 60, "#b9bcc2", "#70757d", 1.5, 8); raw(f'<circle cx="1710" cy="{y}" r="20" fill="#8a8f98" stroke="#555" stroke-width="2"/><circle cx="1710" cy="{y}" r="11" fill="#d5d8dd"/>'); pad(1660, y); pad(1760, y)
     T(1660, y - 52, title, 13.5, "#111", 700); T(1660, y - 37, sub, 11, "#666"); power([(1760, y), (1812, y)], "GND BUS"); pill(1812, y, "GND BUS"); num(1620, y - 20, n1); num(1860, y, n2)
 switch(714, "TAP TEMPO (optional)", "momentary, push-to-make", "TAP", 53, 54, 0); wire("TAP", [(1436, 714), (1660, 714)])
 switch(846, "FOOTSWITCH", "MOMENTARY, not a latching 3PDT", "FOOT", 51, 52, 0); wire("FOOT", [(1380, 890), (1380, 868), (1560, 868), (1560, 846), (1660, 846)])
-R(1660, 944, 114, 106, "#9a9da3", "#666b73", 1.5, 6); raw('<circle cx="1717" cy="997" r="31" fill="#7d8188" stroke="#555" stroke-width="2"/><circle cx="1717" cy="997" r="17" fill="#a9adb4" stroke="#666"/>')
-T(1660, 1074, "ROTARY ENCODER (EC11, 5 legs)", 13.5, "#111", 700); T(1660, 1091, "KY-040 board instead? CLK = A, DT = B,", 11, "#666"); T(1660, 1106, "+ to 3V3 BUS, GND to GND BUS", 11, "#666")
-for n, y in (("B", 964), ("C", 997), ("A", 1030)): pad(1660, y); T(1673, y + 4, n, 11, "#fff", 700, mono=True)
-for y in (974, 1020): pad(1774, y); T(1761, y + 4, "SW", 10.5, "#fff", 700, "end", True)
-wire("ENCSW", [(1436, 934), (1600, 934), (1600, 912), (1800, 912), (1800, 974), (1774, 974)]); wire("ENCB", [(1380, 934), (1380, 956), (1580, 956), (1580, 964), (1660, 964)]); wire("ENCA", [(1436, 978), (1500, 978), (1500, 1030), (1660, 1030)])
-power([(1660, 997), (1594, 997)], "GND BUS"); pill(1586, 997, "GND BUS"); num(1538, 997, 48)
-num(1580, 1052, 46); num(1500, 916, 49); num(1638, 981, 47)
-power([(1774, 1020), (1826, 1020)], "GND BUS"); pill(1826, 1020, "GND BUS"); num(1826, 1044, 50)
+R(1576, 916, 294, 232, "#fff", "#bbb", 1.5, 7); T(1586, 940, "MODULE PINS → F405 BOARD", 14, "#111", 700)
+for i, (a, c, d) in enumerate((("VCC", "3V3 BUS", "not 5V"), ("GND", "GND BUS", ""), ("SCL", "B6", "display clock"), ("SDA", "B7", "display data"), ("TRA", "C0", "encoder A"), ("TRB", "C1", "encoder B"), ("PSH", "C2", "encoder push"), ("CON", "C5", "CONFIRM button"), ("BAK", "B1", "BACK button"))): T(1586, 963 + 18 * i, a, 12, "#1450a0", 700, mono=True); T(1628, 963 + 18 * i, "→ " + c, 12, "#111", 700); T(1724, 963 + 18 * i, d, 11.5, "#555")
+T(1586, 1130, "Turns the wrong way? Swap TRA and TRB.", 11.5, "#c2183c", 600)
 # ---- power
 D = 268; T(1620 + D, 180, "POWER (9V pedal adapter → your 3.3/5/12V module)", 14, "#111", 700)
 R(1628 + D, 241, 65, 76, "#3a3a3c", "#111", 1.5, 5); T(1660 + D, 272, "J1", 13, "#fff", 700, "middle", True); T(1660 + D, 288, "9V DC", 11, "#ddd", 500, "middle"); T(1660 + D, 303, "jack", 11, "#ddd", 500, "middle"); T(1684 + D, 262, "+", 13, "#ff9a9a", 700, "middle"); T(1684 + D, 313, "−", 13, "#fff", 700, "middle")
@@ -155,15 +157,15 @@ def box(x, y, w, h, title, lines, fill="#fff", stroke="#bbb", tc="#111", fs=11.8
     for i, l in enumerate(lines): T(x + 10, y + 45 + lh * i, l, fs, c, 500)
 for i, l in enumerate(("• Feed the module through a +12V HEADER PIN, not its own jack.", "  Its jack is almost always centre-POSITIVE, pedal adapters are", "  centre-NEGATIVE. Wrong way round can kill it.", "• Its +12V pins just carry the input: about 8.6 V here, not 12 V.", "• Leave its +3.3V pins empty. The F405 board's 3V3 pin is the only", "  3.3 V source; two regulators on one rail fight each other.", "• D1 (1N5817 or 1N4001): stripe toward 9V BUS.", "• D2 (1N5817): stripe toward the board's 5V pin, so USB and 9V", "  can be plugged in together.", "• Adapter: regulated 9 V DC, 300 mA or more.")): T(1620 + D, 562 + 15.5 * i, l, 11.3, "#222")
 bx = 1620 + D; R(bx, 728, 360, 330, "#fff", "#bbb", 1.5, 7); T(bx + 10, 752, 'WHAT A "BUS" IS', 14.5, "#111", 700); T(bx + 10, 772, "One strip of stripboard (or one bare wire).", 11.8); T(bx + 10, 788, "Everything with that pill solders to it.", 11.8)
-for y, n, ls in ((818, "9V BUS", ("D1 stripe end · module +12V pin", "TL071 pin 7 · R3 · C4")), (866, "5V BUS", ("module +5V pin · PCM1808 +5V", "DAC VCC · D2 (→ board 5V)")), (914, "3V3 BUS", ("board 3V3 (only source!)", "PCM1808 3.3 · OLED VCC")), (962, "GND BUS", ("J1 centre · module GND · board GND × 2", "every GND pill · the buffer ground", "DAC MC · encoder C + one SW leg", "one side of each switch · LED flat side"))):
+for y, n, ls in ((818, "9V BUS", ("D1 stripe end · module +12V pin", "TL071 pin 7 · R3 · C4")), (866, "5V BUS", ("module +5V pin · PCM1808 +5V", "DAC VCC · D2 (→ board 5V)")), (914, "3V3 BUS", ("board 3V3 (only source!)", "PCM1808 3.3 · module VCC")), (962, "GND BUS", ("J1 centre · module GND · board GND × 2", "every GND pill · the buffer ground", "DAC MC · OLED/encoder module GND", "one side of each switch · LED flat side"))):
     pill(bx + 46, y, n); [T(bx + 90, y + 4 + 15 * i, l, 11.3) for i, l in enumerate(ls)]
 T(bx + 10, 1034, "Check with a meter BEFORE power: no bus may", 11.8, "#c2183c", 700); T(bx + 10, 1049, "beep to any other bus.", 11.8, "#c2183c", 700)
-box(bx, 1078, 360, 192, "DON'T", ("× No 5V into the OLED, DAC SD or any board pin but 5V.", "× Don't leave FMY / MD0 / MD1 / MC floating.", "× No mono 3.5 mm plug in the DAC jack: it shorts", "   the right channel. Use a stereo plug.", "× No latching footswitch: the pedal needs a momentary one.", "× Don't bridge SB3 on the F405 board: 9V power would then", "   feed 5V back into your computer's USB.", "× Don't plug in 9V until the checklist meter tests pass."), "#fff3f3", "#f0a0a0", "#c2183c")
+box(bx, 1078, 360, 192, "DON'T", ("× No 5V into the OLED module, DAC SD or board signal pins.", "× Don't leave FMY / MD0 / MD1 / MC floating.", "× No mono 3.5 mm plug in the DAC jack: it shorts", "   the right channel. Use a stereo plug.", "× No latching footswitch: the pedal needs a momentary one.", "× Don't bridge SB3 on the F405 board: 9V power would then", "   feed 5V back into your computer's USB.", "× Don't plug in 9V until the checklist meter tests pass."), "#fff3f3", "#f0a0a0", "#c2183c")
 # ---- notes
 box(987, 1190, 440, 306, "AUDIO NOTES", ("• Board B13 gets TWO wires (ADC BCK + DAC BCK), and B12 gets", "  TWO (ADC LRC + DAC WS). A dot ● means same wire.", "• Keep BCK, LRC/WS, OUT, DIN, SCK short: under ~10 cm each.", "• LIN wire (buffer → PCM1808): short, or shielded with the", "  shield to GND.", "• Output is STEREO: tip = left, ring = right.", "• One amp? Set Output to MONO in the menu and use either side.", "  Joining left and right yourself can cancel the chorus.", "• DAC output is LINE level (up to 2.1 V rms), far hotter than a", "  guitar. Start with Level turned down into a guitar amp.", "• NEW parts are the buffer's hum filter (R3 + C3), decoupling (C4)", "  and C2's pull-down (R4). It works without them, just noisier.", "• Signal 0 V? First suspects: FMY/MD0/MD1 not grounded, SCK missing."), "#eef5fc", "#9dbfe0", "#1a4f8a", 11.3, 17, "#123")
-box(1443, 1190, 428, 306, "CONTROLS AND FLASHING", ("• Footswitch: tap = bypass, hold = next preset.", "• Tap switch: tap the beat to set the delay time.", "• Encoder: push to open or edit, hold to switch a section on/off.", "• KEY on the board: tap = next preset, hold = bypass.", "• Only the two audio modules and the buffer are required. OLED,", "  encoder, switches and LED are optional.", "", "To flash in a closed box: hold the FOOTSWITCH while powering on,", "with USB connected. A drive called PEDAL appears; drop the .uf2 on it.", "Open box: double-tap NR.", "", "USB alone runs the board and OLED, but not the audio.", "Use USB alone for flashing only; plug in the 9V to play."), "#f4f9ee", "#a9cf86", "#3d6b12", 11.3, 17, "#1c2a10")
+box(1443, 1190, 428, 306, "CONTROLS AND FLASHING", ("• Footswitch: tap = bypass, hold = next preset.", "• Tap switch: tap the beat to set the delay time.", "• Encoder push or CONFIRM: open / edit / done. Hold: section on/off.", "• BACK: undo the edit, or go back a page.", "• KEY on the board: tap = next preset, hold = bypass.", "• Required: the two audio modules and the buffer. The rest is optional.", "", "To flash in a closed box: hold the FOOTSWITCH while powering on,", "with USB connected. A drive called PEDAL appears; drop the .uf2 on it.", "Open box: double-tap NR.", "", "USB alone runs the board and OLED, but not the audio.", "Use USB alone for flashing only; plug in the 9V to play."), "#f4f9ee", "#a9cf86", "#3d6b12", 11.3, 17, "#1c2a10")
 # ---- parts
-R(23, 660, 530, 250, "#fffdf2", "#e2d48a", 1.5, 7); T(36, 683, "PARTS YOU NEED (besides F405 board, PCM1808, PCM5100A, OLED, encoder)", 12.5, "#111", 700)
+R(23, 660, 530, 250, "#fffdf2", "#e2d48a", 1.5, 7); T(36, 683, "PARTS YOU NEED (besides F405 board, PCM1808, PCM5100A, OLED module)", 12.5, "#111", 700)
 for i, (a, b) in enumerate((("Buffer", "TL071 (DIP-8) · R1, R2 1MΩ · R3 10kΩ · R4 100kΩ"), ("", "C1 100nF film · C2 10µF elec · C3 47µF elec · C4 100nF ceramic"), ("Power", "your 3.3/5/12V module · D1, D2 1N5817 (1N4001 OK for D1)"), ("", "Electrolytics 16V or more"), ("Jacks", "J1 2.1mm pedal DC jack (centre −) · J2 ¼\" mono jack"), ("", "Output: the DAC's own 3.5mm jack (stereo plug)"), ("Switches", "1 momentary footswitch · 1 momentary tap switch (optional)"), ("LED", "any 3 or 5 mm LED · R5 1kΩ"), ("Other", "Stripboard strips for the 4 buses · multimeter with beeper"))): T(36, 708 + 21.5 * i, a, 12, "#8a6d00", 700); T(102, 708 + 21.5 * i, b, 12)
 # ---- input buffer
 Y = 80; R(23, 963 + Y, 542, 453, "#fafafa", "#bbb", 1.5, 7); T(36, 986 + Y, "INPUT BUFFER — TL071", 14.5, "#111", 700); T(212, 986 + Y, "(your schematic + 4 parts marked NEW)", 12, "#e8590c", 600)
@@ -196,12 +198,11 @@ STEPS = [("Power module (nothing plugged in)", [(1, "J1 plus (outer sleeve of th
  ("Input buffer", [(13, "Guitar jack tip → C1 → TL071 pin 3"), (14, "Guitar jack sleeve → buffer ground"), (15, "R1 1M: R3/C3 joint → pin 3"), (16, "R2 1M: pin 3 → buffer ground"), (17, "R3 10k: 9V BUS → R1"), (18, "C3 47µF: + to the R3/R1 joint, − to buffer ground"), (19, "9V BUS → pin 7"), (20, "C4 100nF: pin 7 → buffer ground, close to the chip"), (21, "Pin 4 → buffer ground"), (22, "Link pin 2 to pin 6"), (23, "C2 10µF: + to pin 6"), (24, "R4 100k: C2 − side → buffer ground"), (25, "C2 − side → PCM1808 LIN"), (26, "Buffer ground → GND BUS, one wire")]),
  ("PCM1808 ADC", [(27, "BCK → board B13"), (28, "OUT → board B14"), (29, "LRC → board B12"), (30, "SCK → board C6"), (31, "GND (top) → GND BUS"), (32, "FMY + MD1 + MD0 + GND linked → GND BUS"), (33, "3.3 → 3V3 BUS"), (34, "+5V → 5V BUS")]),
  ("PCM5100A DAC", [(35, "VCC → 5V BUS"), (36, "GND → GND BUS"), (37, "SD → board C7"), (38, "MC → GND BUS"), (39, "BCK → board B13"), (40, "DIN → board B15"), (41, "WS → board B12")]),
- ("OLED (optional)", [(42, "GND → GND BUS"), (43, "VCC → 3V3 BUS"), (44, "SCL → board B6"), (45, "SDA → board B7")]),
- ("Encoder (optional)", [(46, "A → board C0"), (47, "B → board C1"), (48, "C → GND BUS"), (49, "One SW leg → board C2"), (50, "Other SW leg → GND BUS")]),
+ ("OLED + encoder module", [(42, "VCC → 3V3 BUS (not 5V)"), (43, "GND → GND BUS"), (44, "SCL → board B6"), (45, "SDA → board B7"), (46, "TRA → board C0"), (47, "TRB → board C1"), (48, "PSH → board C2"), (49, "CON → board C5"), (50, "BAK → board B1")]),
  ("Switches and LED (optional)", [(51, "Footswitch → board C3"), (52, "Footswitch other side → GND BUS"), (53, "Tap switch → board C4"), (54, "Tap switch other side → GND BUS"), (55, "Board A8 → R5 1k → LED long leg"), (56, "LED short leg (flat side) → GND BUS")])]
 used = sorted(int(v) for v in re.findall(r'font-size="11.5" font-weight="700" text-anchor="middle" fill="#111">(\d+)</text>', page1)); assert used == list(range(1, 57)) == [n for _, L in STEPS for n, _ in L], used
-svg, c2 = [], []; T(32, 48, "80s CLEAN FACTORY v1.2 — CHECKLIST", 30, "#111", 800); T(32, 74, "Tick each step as you solder it. Numbers match the circles on the wiring sheet.", 15, "#444")
-cols = [(32, STEPS[:2] + STEPS[7:]), (580, STEPS[2:3] + STEPS[6:7]), (1128, STEPS[3:6])]
+svg, c2 = [], []; T(32, 48, "80s CLEAN FACTORY v1.3 — CHECKLIST", 30, "#111", 800); T(32, 74, "Tick each step as you solder it. Numbers match the circles on the wiring sheet.", 15, "#444")
+cols = [(32, STEPS[:2] + STEPS[6:]), (580, STEPS[2:3] + STEPS[5:6]), (1128, STEPS[3:5])]
 for cx, secs in cols:
     y = 130
     for t, L in secs:

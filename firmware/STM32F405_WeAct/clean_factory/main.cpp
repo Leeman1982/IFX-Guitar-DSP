@@ -107,7 +107,8 @@ struct Button {
     }
 };
 static Button b_key = { BOARD_KEY_PIN, false, false, 0 }, b_push = { PIN_ENC_PUSH, false, false, 0 },
-              b_foot = { PIN_FOOT, false, false, 0 }, b_tap = { PIN_TAP, false, false, 0 };
+              b_foot = { PIN_FOOT, false, false, 0 }, b_tap = { PIN_TAP, false, false, 0 },
+              b_ok = { PIN_CONFIRM, false, false, 0 }, b_back = { PIN_BACK, false, false, 0 };
 
 /* ---- menu --------------------------------------------------------------------
  * Main page: preset, the four sections, output.  Push opens a section, hold
@@ -125,6 +126,7 @@ static const struct { const char *name; const Item *it; uint8_t n; int8_t on; } 
     { "REVERB", REVERB, 5, P_REV_ON }, { "OUTPUT", OUTPUTS, 2, -1 } };
 static int s_page, s_line, s_top;
 static bool s_edit;
+static cl_settings s_undo;             /* the settings when this edit began: BACK restores them */
 static int lines(void) { return s_page == PG_MAIN ? (int)PAGES : PAGE[s_page].n + 1; }       /* +1: Back */
 static int item_id(void) { return s_line < PAGE[s_page].n ? PAGE[s_page].it[s_line].id : (int)G_BACK; }
 
@@ -216,6 +218,14 @@ static void push(void) {
     } else if (item_id() == G_BACK) { s_line = s_page; s_page = PG_MAIN; s_top = 0; s_edit = false; }
     else s_edit = !s_edit;
 }
+/* BACK: editing = undo the edit; in a section = main page; main page = top line */
+static void back(void) {
+    if (s_edit) {
+        s_edit = false;
+        if (memcmp(&g_set, &s_undo, sizeof g_set)) { g_set = s_undo; push_globals(); load_preset(); changed(); }
+    } else if (s_page != PG_MAIN) { s_line = s_page; s_page = PG_MAIN; s_top = 0; }
+    else s_line = 0;
+}
 static void hold(void) {
     const int pg = s_page == PG_MAIN ? s_line : s_page;
     if (pg == PG_MAIN) factory_preset();
@@ -242,7 +252,7 @@ int main(void) {
     gpio_config(PIN_STATUS_LED, GPIO_OUT, GPIO_NOPULL, 0, false, 0);
     pinMode(PIN_ENC_A, INPUT_PULLUP); pinMode(PIN_ENC_B, INPUT_PULLUP);
     attachInterrupt(PIN_ENC_A, enc_isr, CHANGE); attachInterrupt(PIN_ENC_B, enc_isr, CHANGE);
-    b_key.begin(); b_push.begin(); b_tap.begin();
+    b_key.begin(); b_push.begin(); b_tap.begin(); b_ok.begin(); b_back.begin();
     g_oled.init(OLED_SDA_PIN, OLED_SCL_PIN, OLED_I2C_ADDR);        /* harmless without an OLED */
 
     draw_splash();                     /* audio is already running; any control skips it */
@@ -259,16 +269,24 @@ int main(void) {
             seen += d; redraw = true;
             if (s_edit) edit((int)d); else s_line = clampi(s_line + (int)d, 0, lines() - 1);
         }
-        int e = b_push.poll(now);
-        if (e == 1) { push(); redraw = true; }
-        if (e == 2) { hold(); redraw = true; }
+        int e = 0;
+        Button *const pushes[] = { &b_push, &b_ok };
+        for (Button *b : pushes) {         /* CONFIRM does the same as the encoder push */
+            e = b->poll(now);
+            if (e == 1) { push(); s_undo = g_set; redraw = true; }
+            if (e == 2) { hold(); redraw = true; }
+        }
+        e = b_back.poll(now);
+        if (e == 1 || e == 2) { back(); redraw = true; }
+        bool other = false;            /* foot, KEY and tap are not part of an edit: BACK keeps them */
         e = b_foot.poll(now);
         if (e == 1) { toggle_bypass(); redraw = true; }
-        if (e == 2) { step_preset(1); redraw = true; }
+        if (e == 2) { step_preset(1); other = redraw = true; }
         e = b_key.poll(now);
-        if (e == 1) { step_preset(1); redraw = true; }
+        if (e == 1) { step_preset(1); other = redraw = true; }
         if (e == 2) { toggle_bypass(); redraw = true; }
-        if (b_tap.poll(now) == 3) redraw |= tap(now);
+        if (b_tap.poll(now) == 3 && tap(now)) other = redraw = true;
+        if (other) s_undo = g_set;
         CL_Service(&g_cl);
 
         if (g_dirty && now - g_changedAt > 3000) { g_dirty = false; flash_log_save(SET_MAGIC, &g_set, SET_WORDS); }

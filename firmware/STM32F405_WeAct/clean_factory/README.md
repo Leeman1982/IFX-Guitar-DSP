@@ -53,6 +53,11 @@ Pins: as the [Chorus Factory](../chorus_factory/README.md#wiring), plus an optio
 | F405 pin | Goes to |
 |----------|---------|
 | PC4 | tap-tempo switch to GND (optional) |
+| PC5 | CONFIRM button to GND (optional) |
+| PB1 | BACK button to GND (optional) |
+
+The diagram uses a 9-pin OLED + encoder module: CON = PC5, SDA = PB7, SCL = PB6, PSH = PC2, TRA = PC0,
+TRB = PC1, BAK = PB1, GND, VCC = 3V3. If the encoder runs backwards, swap TRA and TRB.
 
 Everything except the two audio modules is optional. There is no support for pots.
 
@@ -65,6 +70,9 @@ Everything except the two audio modules is optional. There is no support for pot
 | Tap switch | tempo | - |
 | Encoder push, main page | open the section, or change preset | section on / off; on PRESET: back to the factory preset |
 | Encoder push, inside a section | edit / done | section on / off |
+| CONFIRM | same as the encoder push | same |
+| BACK, while editing | undo this edit | same as tap |
+| BACK, otherwise | back to the main page, then to its top line | same as tap |
 
 - Edits stay in the preset you are on, and are saved 3 seconds after the last change.
 - The boot screen shows for 2.5 seconds. Sound starts at once, and any control skips it. To change

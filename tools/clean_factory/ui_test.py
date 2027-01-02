@@ -9,7 +9,7 @@ base = W + "/clean_factory/build/pedalflash/default/clean_factory"; fails = 0
 sym = {l.split()[2]: int(l.split()[0], 16) for l in subprocess.check_output(["arm-none-eabi-nm", base + ".elf"], text=True).splitlines() if len(l.split()) == 3}
 S = lambda n: next(v for k, v in sym.items() if k.lstrip("_ZL0123456789") == n.lstrip("_") or k == n)
 MS, DET, SET, OLED = sym["s_ms"], S("s_detents"), S("g_set"), S("g_oled")
-KEY, PUSH, FOOT, TAP = (2, 13), (2, 2), (2, 3), (2, 4); P = 22; shots = []
+KEY, PUSH, FOOT, TAP, OK, BACK = (2, 13), (2, 2), (2, 3), (2, 4), (2, 5), (1, 1); P = 22; shots = []
 def check(ok, what, info=""):
     global fails; fails += not ok; print(f"{'PASS' if ok else 'FAIL'}  {what:58} {info}")
 b = Board(); b.dfu(open(W + "/bootloader/bootloader.bin", "rb").read()); b.dfu(open(base + ".bin", "rb").read(), 0x08010000)
@@ -37,6 +37,13 @@ def taps(n, gap):
 taps(4, 500); d = cur()[ID["DLY_MS"]]; check(abs(d - 375) < 6, "tap tempo: 120 bpm, dotted eighth", f"{d} ms, want 375")
 turn(1); press(PUSH); turn(1); d = cur()[ID["DLY_MS"]]; press(PUSH); check(abs(d - 250) < 5, "change the note: 1/8 at the same tempo", f"{d} ms, want 250")
 before = state(); wait(3600); boot(); check(state() == before, "settings survive a power cycle"); up = fb() == art; turn(1); check(up and fb() != art, "a control skips the boot screen"); turn(-1); turn(4); press(PUSH); shot("reverb page"); turn(5); press(PUSH); turn(1); press(PUSH); turn(1); press(PUSH); turn(-3); check(state()["level"] == 37, "output level"); press(PUSH); shot("output page")
+PG, LN, ED = (lambda: b.r32(S("s_page"))), (lambda: b.r32(S("s_line"))), (lambda: b.u.mem_read(S("s_edit"), 1)[0])
+turn(-9); press(BACK); check((PG(), LN()) == (0, 5), "BACK: section to main page, same line"); press(BACK); check((PG(), LN()) == (0, 0), "BACK on the main page: top line")
+turn(2); press(OK); check(PG() == 2, "CONFIRM: opens the section"); press(OK); ed = ED(); s0 = state(); turn(2); moved = state() != s0; press(BACK); check(ed and moved and not ED() and state() == s0 and PG() == 2, "BACK while editing: undoes the edit, type and knobs")
+press(OK); turn(1); s1 = state(); press(OK); press(BACK); check(s1 != s0 and state() == s1 and PG() == 0, "CONFIRM keeps the edit, then BACK leaves")
+on = cur()[ID["CHO_ON"]]; press(OK, 700); check(cur()[ID["CHO_ON"]] != on, "CONFIRM held: section on / off")
+press(BACK); press(OK); p0 = state()["preset"]; turn(3); press(BACK); check(state()["preset"] == p0, "BACK undoes a preset change")
+press(OK); turn(1); press(FOOT, 700); p1 = state()["preset"]; press(BACK); check(state()["preset"] == p1 != p0, "BACK keeps a footswitch preset change")
 if len(sys.argv) > 1:
     from PIL import Image, ImageDraw
     im = Image.new("L", (3 * 400, 3 * 230), 40); dr = ImageDraw.Draw(im)
